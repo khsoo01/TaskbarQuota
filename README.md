@@ -1,6 +1,6 @@
 # TaskbarQuota Custom
 
-An unofficial Windows x64 fork of [TaskbarQuota](https://github.com/zioder/TaskbarQuota) by Zied Kallel. Based on [1.4.3](https://github.com/zioder/TaskbarQuota/tree/29f4e1d19e2fe183fa6bcfbd5c790e102a48f46f). The custom branch tracks its own releases.
+An unofficial Windows x64 fork of [TaskbarQuota](https://github.com/zioder/TaskbarQuota) by Zied Kallel. See [the upstream release history](https://github.com/zioder/TaskbarQuota/releases). The custom branch tracks its own releases.
 
 [한국어 설정 안내](docs/Remote-ko.md) · [Download](https://github.com/khsoo01/TaskbarQuota/releases/latest) · [Upstream README](README.upstream.md)
 
@@ -28,7 +28,9 @@ Session state is inferred and can lag if client data is stale. Identical SSH tit
 
 Use Windows x64, PowerShell 7.4+ and the .NET 10 SDK. Run `./tools/Publish-Custom.ps1` from the checkout. The script tests, publishes, waits for a running widget to quit and updates a sibling `TaskbarQuota-Custom` folder and ZIP. It also uses a `work` folder two levels above the checkout for staging.
 
-Keep `main` in sync with upstream. Merge reviewed upstream changes into `custom`, resolve conflicts and run tests. Pushes to `custom` build and test the x64 packages. To release, update the four-part project version and matching assembly/file versions, then push a matching `vX.Y.Z.N` tag on the tested custom commit. The tag workflow publishes the installer, portable ZIP and checksums. When forking again, change the repository coordinates in the project and installer before distributing builds.
+Every day at 21:23 UTC (06:23 KST), GitHub Actions checks the latest stable upstream release. Run **Custom build and release** manually on custom to check immediately. The workflow keeps this README, refreshes README.upstream.md and sets version X.Y.Z.1. Only after tests and packaging succeed does it atomically push the merged custom branch, tag and fast-forwardable main, then publish the release. Unexpected conflicts, workflow edits and build failures require review. Check the open sync issue and Actions log. If publication alone fails after the push, rerun the failed release job. Close the issue after recovery. Updates are offered in the app.
+
+Pushes to `custom` build and test the x64 packages. To release, update the four-part project version and matching assembly/file versions, then push a matching `vX.Y.Z.N` tag on the tested custom commit. The tag workflow publishes the installer, portable ZIP and checksums. When forking again, change the repository coordinates in the project and installer before distributing builds.
 
 ## License
 

@@ -6,6 +6,7 @@ using Xunit;
 
 namespace TaskbarQuota.Tests
 {
+    [Collection(WidgetRowSettingsCollection.Name)]
     public sealed class ProviderUsageHistoryViewModelTests
     {
         [Theory]
@@ -71,6 +72,38 @@ namespace TaskbarQuota.Tests
             Assert.False(ProviderCardViewModel.ShouldShowModelBreakdown(ProviderId.Codex, 2));
             Assert.True(ProviderCardViewModel.ShouldShowModelBreakdown(ProviderId.Claude, 2));
             Assert.False(ProviderCardViewModel.ShouldShowModelBreakdown(ProviderId.Claude, 0));
+        }
+
+        [Fact]
+        public void From_NullHistoryReturnsSharedEmptyInstance()
+        {
+            Assert.Same(ProviderUsageHistoryViewModel.Empty, ProviderUsageHistoryViewModel.From(null));
+        }
+
+        [Fact]
+        public void From_SameHistoryInstanceAndDayReusesCachedProjection()
+        {
+            var history = new UsageHistory
+            {
+                Today = new UsagePeriod(1_000, 0.25),
+                Daily = new[] { new DailyUsage("2026-08-10", 1_000, 0.25) },
+            };
+            var day = new DateTime(2026, 8, 10);
+
+            var first = ProviderUsageHistoryViewModel.From(history, day);
+            var second = ProviderUsageHistoryViewModel.From(history, day);
+            var nextDay = ProviderUsageHistoryViewModel.From(history, day.AddDays(1));
+            var replaced = ProviderUsageHistoryViewModel.From(
+                new UsageHistory
+                {
+                    Today = new UsagePeriod(2_000, 0.50),
+                    Daily = new[] { new DailyUsage("2026-08-10", 2_000, 0.50) },
+                },
+                day);
+
+            Assert.Same(first, second);
+            Assert.NotSame(first, nextDay);
+            Assert.NotSame(first, replaced);
         }
     }
 }

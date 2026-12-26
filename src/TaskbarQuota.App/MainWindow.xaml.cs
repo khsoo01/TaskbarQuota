@@ -6,7 +6,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Graphics;
+using TaskbarQuota.Diagnostics;
 using TaskbarQuota.Interop;
+using TaskbarQuota.Localization;
 using TaskbarQuota.Taskbar;
 using TaskbarQuota.Usage;
 using TaskbarQuota.ViewModels;
@@ -20,8 +22,11 @@ namespace TaskbarQuota
         private const double LogicalHeight = 820;
 
         private readonly DashboardViewModel _dashboardViewModel;
+        private readonly MainWindowNavigationState _navigationState = new();
         private DashboardNavigationBinder? _navigationBinder;
         private bool _initialWindowSizeApplied;
+        private bool _isRootLoaded;
+        private bool _isRestoringNavigation;
 
         public MainWindow()
         {
@@ -30,29 +35,47 @@ namespace TaskbarQuota
             DashboardPage.SharedViewModel = _dashboardViewModel;
             ApplyFluentChrome();
             ThemeService.Register(Root);
+            LocalizationService.RegisterFlowDirection(Root);
+            LocalizationService.LanguageChanged += OnLanguageChanged;
             _navigationBinder = new DashboardNavigationBinder(Nav, ProvidersNavigationItem, _dashboardViewModel);
             Root.SizeChanged += (_, _) => UpdateResponsiveNavigation();
             Root.Loaded += OnRootLoaded;
-            Nav.Loaded += (_, _) => _navigationBinder?.ReapplySelection();
+            Nav.Loaded += (_, _) =>
+            {
+                UpdateSettingsNavLabel();
+                _navigationBinder?.ReapplySelection();
+            };
             // The window is discarded on close and rebuilt on the next tray open, so the binder has to let
             // go of the static settings event or every reopen leaks one.
             Closed += (_, _) =>
             {
                 ThemeService.Unregister(Root);
+                LocalizationService.UnregisterFlowDirection(Root);
+                LocalizationService.LanguageChanged -= OnLanguageChanged;
                 _navigationBinder?.Dispose();
                 _navigationBinder = null;
             };
             UpdateResponsiveNavigation();
         }
 
+        private void OnLanguageChanged(object? sender, EventArgs e)
+            => DispatcherQueue.TryEnqueue(UpdateSettingsNavLabel);
+
+        private void UpdateSettingsNavLabel()
+        {
+            if (Nav.SettingsItem is NavigationViewItem settingsItem)
+                settingsItem.Content = Loc.Get("Common_Settings");
+        }
+
         private void OnRootLoaded(object sender, RoutedEventArgs e)
         {
             Root.Loaded -= OnRootLoaded;
+            _isRootLoaded = true;
             ApplyInitialWindowSize();
-            _navigationBinder?.SetProviderPageActive(false);
-            Nav.SelectedItem = CostNavigationItem;
-            if (ContentFrame.CurrentSourcePageType != typeof(CostPage))
-                ContentFrame.Navigate(typeof(CostPage), null, new SuppressNavigationTransitionInfo());
+            if (_navigationState.IsHidden)
+                return;
+
+            NavigateToTarget(_navigationState.LastTarget, new SuppressNavigationTransitionInfo());
         }
 
         private void ApplyInitialWindowSize()
@@ -119,22 +142,108 @@ namespace TaskbarQuota
             }
         }
 
-        public void ShowFromTray()
+        public void ShowFromTray() => ShowWindowCore(explicitTarget: null);
+
+        public void ShowSettings() => ShowWindowCore(explicitTarget: MainWindowNavigationTarget.Settings);
+
+        private void ShowWindowCore(MainWindowNavigationTarget? explicitTarget)
         {
+            var target = _navigationState.BeginShow(explicitTarget);
             var appWindow = GetAppWindow();
             appWindow.IsShownInSwitchers = true;
             appWindow.Show();
             Activate();
+
+            if (target is { } destination && _isRootLoaded)
+                NavigateToTarget(destination, new SuppressNavigationTransitionInfo());
         }
 
-        public void ShowSettings()
+        private void NavigateToTarget(
+            MainWindowNavigationTarget target,
+            NavigationTransitionInfo transition)
         {
-            ShowFromTray();
-            _navigationBinder?.SetProviderPageActive(false);
-            var info = new SuppressNavigationTransitionInfo();
-            ContentFrame.Navigate(typeof(SettingsPage), null, info);
-            if (Nav.SettingsItem is not null)
-                Nav.SelectedItem = Nav.SettingsItem;
+            if (_isRestoringNavigation)
+                return;
+
+            _isRestoringNavigation = true;
+            try
+            {
+                Type targetPageType;
+                object? parameter = null;
+                switch (target.Page)
+                {
+                    case MainWindowPage.Settings:
+                        _navigationBinder?.SetProviderPageActive(false);
+                        if (Nav.SettingsItem is not null)
+                            Nav.SelectedItem = Nav.SettingsItem;
+                        targetPageType = typeof(SettingsPage);
+                        break;
+
+                    case MainWindowPage.Dashboard:
+                        _navigationBinder?.ActivateProvider(target.ProviderId);
+                        targetPageType = typeof(DashboardPage);
+                        parameter = false;
+                        break;
+
+                    default:
+                        _navigationBinder?.SetProviderPageActive(false);
+                        Nav.SelectedItem = CostNavigationItem;
+                        targetPageType = typeof(CostPage);
+                        break;
+                }
+
+                bool navigated = true;
+                if (_navigationState.IsContentUnloaded || ContentFrame.Content?.GetType() != targetPageType)
+                    navigated = ContentFrame.Navigate(targetPageType, parameter, transition);
+
+                if (navigated)
+                    _navigationState.RecordNavigation(target.Page, target.ProviderId);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, $"Failed to navigate main window to {target.Page}");
+            }
+            finally
+            {
+                _isRestoringNavigation = false;
+            }
+        }
+
+        private void HideToTray(AppWindow appWindow)
+        {
+            appWindow.IsShownInSwitchers = false;
+            appWindow.Hide();
+            UnloadHiddenContent();
+        }
+
+        private void UnloadHiddenContent()
+        {
+            if (!_navigationState.IsContentUnloaded)
+                SyncNavigationStateFromFrame();
+
+            if (!_navigationState.BeginHide(shouldUnloadContent: _isRootLoaded))
+                return;
+
+            ContentFrame.Content = null;
+            ContentFrame.BackStack.Clear();
+            ContentFrame.ForwardStack.Clear();
+            App.ScheduleMemoryTrimAfterHide();
+        }
+
+        private void SyncNavigationStateFromFrame()
+        {
+            switch (ContentFrame.Content)
+            {
+                case SettingsPage:
+                    _navigationState.RecordNavigation(MainWindowPage.Settings);
+                    break;
+                case DashboardPage:
+                    _navigationState.RecordNavigation(MainWindowPage.Dashboard, _dashboardViewModel.SelectedCard?.ProviderId);
+                    break;
+                case CostPage:
+                    _navigationState.RecordNavigation(MainWindowPage.Cost);
+                    break;
+            }
         }
 
         private void MainAppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -148,8 +257,7 @@ namespace TaskbarQuota
                 App.Quit();
                 return;
             }
-            sender.IsShownInSwitchers = false;
-            sender.Hide();
+            HideToTray(sender);
         }
 
         private AppWindow GetAppWindow()
@@ -160,30 +268,48 @@ namespace TaskbarQuota
 
         private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
         {
-            if (_navigationBinder?.IsSyncing != false)
+            if (_isRestoringNavigation || _navigationBinder?.IsSyncing != false)
                 return;
 
             var info = new EntranceNavigationTransitionInfo();
             if (args.IsSettingsSelected)
             {
                 _navigationBinder?.SetProviderPageActive(false);
-                ContentFrame.Navigate(typeof(SettingsPage), null, info);
+                if (ContentFrame.Navigate(typeof(SettingsPage), null, info))
+                    _navigationState.RecordNavigation(MainWindowPage.Settings);
                 return;
             }
 
             if (args.SelectedItemContainer is NavigationViewItem { Tag: "cost" })
             {
                 _navigationBinder?.SetProviderPageActive(false);
-                if (ContentFrame.CurrentSourcePageType != typeof(CostPage))
-                    ContentFrame.Navigate(typeof(CostPage), null, info);
+                if (ContentFrame.Content?.GetType() != typeof(CostPage))
+                {
+                    if (ContentFrame.Navigate(typeof(CostPage), null, info))
+                        _navigationState.RecordNavigation(MainWindowPage.Cost);
+                }
+                else
+                {
+                    _navigationState.RecordNavigation(MainWindowPage.Cost);
+                }
                 return;
             }
 
             _navigationBinder?.SetProviderPageActive(true);
             if (_navigationBinder?.SelectFromNavigation(args) == true)
             {
-                if (ContentFrame.CurrentSourcePageType != typeof(DashboardPage))
-                    ContentFrame.Navigate(typeof(DashboardPage), false, info);
+                var providerId = args.SelectedItemContainer is NavigationViewItem { Tag: ProviderId id }
+                    ? id
+                    : _dashboardViewModel.SelectedCard?.ProviderId;
+                if (ContentFrame.Content?.GetType() != typeof(DashboardPage))
+                {
+                    if (ContentFrame.Navigate(typeof(DashboardPage), false, info))
+                        _navigationState.RecordNavigation(MainWindowPage.Dashboard, providerId);
+                }
+                else
+                {
+                    _navigationState.RecordNavigation(MainWindowPage.Dashboard, providerId);
+                }
             }
         }
     }

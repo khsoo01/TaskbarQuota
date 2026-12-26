@@ -36,9 +36,9 @@
     <AssemblyName>TaskbarQuotaCustom</AssemblyName>
     <CustomRepository Condition="'$(CustomRepository)' == ''">khsoo01/TaskbarQuota</CustomRepository>
     <ApplicationIcon>Assets\TaskBarQuota.ico</ApplicationIcon>
-    <Version>1.4.3.1</Version>
-    <AssemblyVersion>1.4.3.1</AssemblyVersion>
-    <FileVersion>1.4.3.1</FileVersion>
+    <Version>1.5.1.1</Version>
+    <AssemblyVersion>1.5.1.1</AssemblyVersion>
+    <FileVersion>1.5.1.1</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>
@@ -62,6 +62,8 @@
     <Content Include="Resources\Pricing\*.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <PRIResource Remove="Strings\**\*.resw" />
+    <EmbeddedResource Include="Strings\**\Resources.resw" />
   </ItemGroup>
 
   <ItemGroup>
@@ -76,6 +78,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
     <!-- Override Microsoft.Data.Sqlite's vulnerable 2.1.11 native bundle (CVE-2025-6965). -->
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.12" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
   </ItemGroup>
 
   <ItemGroup>

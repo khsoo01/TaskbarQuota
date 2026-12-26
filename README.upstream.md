@@ -48,7 +48,7 @@ The widget can:
 
 - follow the active tool automatically;
 - keep providers pinned as taskbar space allows;
-- appear on each taskbar in a multi-monitor setup;
+- appear on each taskbar in a multi-monitor setup, including native upright layouts and directional flyouts for left and right vertical taskbars;
 - run as a floating always-on-top window instead;
 - show bars, percentages, or both, as used or remaining.
 
@@ -60,7 +60,7 @@ In **Settings > Taskbar display order**, drag widget-enabled providers into thei
 
 When an AI desktop app is focused, TaskbarQuota matches its process to a provider. When a terminal is focused, it looks for a running CLI agent such as Codex, Claude Code, OpenCode, Cline, Kimi, Grok, or GitHub Copilot.
 
-Switching between an editor and a terminal updates the widget automatically. TaskbarQuota also follows provider changes inside supported hosts such as OpenCode, Cline, Synara, and T3 Code.
+Switching between an editor and a terminal updates the widget automatically. TaskbarQuota also follows provider changes inside supported hosts such as OpenCode (CLI, Electron, and Rune Desktop), Cline, Synara, and T3 Code.
 
 ### Agent activity
 
@@ -78,7 +78,7 @@ The Cost page combines locally available usage across providers. It includes:
 - reported costs when available, with estimates from bundled pricing data otherwise;
 - shareable summary cards.
 
-Cost coverage depends on the data exposed by each provider. Codex, Claude, Grok, OpenCode, Cline, and Z.ai are read from local logs or databases. Cursor token history and reported API-rate cost come from its authenticated account usage events. Antigravity token history comes from the recorded counters in its local conversation databases; its dollar cost remains an API-rate estimate because Antigravity does not record billed cost. TaskbarQuota leaves unknown models unpriced instead of inventing a cost.
+Cost coverage depends on the data exposed by each provider. Codex (including compressed `.jsonl.zst` archives), Claude (including records up to 16 MiB), Grok, OpenCode, Cline, and Z.ai are read from local logs or databases. Grok Build (formerly Cursor) token history, tokenless Grok Bot spend/request counts, and reported API-rate cost come from its authenticated account usage events. Antigravity token history comes from the recorded counters in its local conversation databases; its dollar cost remains an API-rate estimate because Antigravity does not record billed cost. TaskbarQuota leaves unknown models unpriced instead of inventing a cost.
 
 ### Dashboard and notifications
 
@@ -100,17 +100,116 @@ Notifications use the coordinator's existing provider refreshes. They work with 
 | GitHub Copilot | Chat and completion quotas | Environment, saved token, or GitHub CLI |
 | Claude | Session, weekly, and model windows | Claude OAuth session |
 | Antigravity | Quota from `agy usage --json` | [Antigravity CLI](#antigravity-quota-setup) |
-| Cursor | Plan usage and limits | Local app data or browser session |
+| Grok Build (Cursor) | Unified plan usage, credits, and limits | Local app data or browser session |
 | OpenCode Zen | Spend and balance | Browser session or manual cookie |
 | OpenCode Go | Rolling, weekly, and monthly windows | Browser session or local data |
 | Cline Usage-Billing | Credit balance | Local Cline account session |
 | ClinePass | Session, weekly, and monthly windows | Local Cline account session |
 | Z.ai | Session, weekly, and MCP windows | ZCode config or API key |
-| Kimi | Session and weekly quota | Kimi Code OAuth or API key |
-| Grok | Credits and monthly window | Grok CLI session |
+| Kimi | Session quota; monthly quota while a Kimi Code CLI login is fresh (weekly on older plans) | Kimi Code OAuth or API key |
+| Grok | Credits, prepaid extra usage, and monthly/weekly window | Grok CLI session or `grok usage --json` |
 | Devin | Daily and weekly quota, extra usage | Devin CLI or desktop session |
 
 TaskbarQuota reuses credentials already stored by supported tools when possible. If automatic detection fails, use **Fix** on the provider card to enter the required token or cookie manually.
+
+## Supported languages
+
+TaskbarQuota supports **87 languages** and automatically matches your Windows display language on launch (falling back to English for unsupported locales). You can switch languages at any time in **Settings > Appearance > Language** without restarting, including automatic right-to-left (RTL) layout for Arabic, Persian, Urdu, and Uyghur.
+
+<details>
+<summary>View all 87 supported languages</summary>
+
+| Language | Native name | Locale |
+| --- | --- | --- |
+| Afrikaans | Afrikaans | `af-ZA` |
+| Albanian | Shqip | `sq-AL` |
+| Amharic | አማርኛ | `am-ET` |
+| Arabic (RTL) | العربية | `ar-SA` |
+| Armenian | Հայերեն | `hy-AM` |
+| Assamese | অসমীয়া | `as-IN` |
+| Azerbaijani | Azərbaycan | `az-Latn-AZ` |
+| Bangla | বাংলা | `bn-IN` |
+| Basque | Euskara | `eu-ES` |
+| Belarusian | Беларуская | `be-BY` |
+| Bosnian | Bosanski | `bs-Latn-BA` |
+| Bulgarian | Български | `bg-BG` |
+| Catalan | Català | `ca-ES` |
+| Cherokee | ᏣᎳᎩ | `chr-Cher-US` |
+| Chinese (Simplified) | 简体中文 | `zh-CN` |
+| Chinese (Traditional) | 繁體中文 | `zh-TW` |
+| Croatian | Hrvatski | `hr-HR` |
+| Czech | Čeština | `cs-CZ` |
+| Danish | Dansk | `da-DK` |
+| Dutch | Nederlands | `nl-NL` |
+| English | English | `en-US` |
+| Estonian | Eesti | `et-EE` |
+| Filipino | Filipino | `fil-PH` |
+| Finnish | Suomi | `fi-FI` |
+| French (Canada) | Français (Canada) | `fr-CA` |
+| French (France) | Français (France) | `fr-FR` |
+| Galician | Galego | `gl-ES` |
+| Georgian | ქართული | `ka-GE` |
+| German | Deutsch | `de-DE` |
+| Greek | Ελληνικά | `el-GR` |
+| Gujarati | ગુજરાતી | `gu-IN` |
+| Hindi | हिन्दी | `hi-IN` |
+| Hungarian | Magyar | `hu-HU` |
+| Icelandic | Íslenska | `is-IS` |
+| Indonesian | Bahasa Indonesia | `id-ID` |
+| Irish | Gaeilge | `ga-IE` |
+| Italian | Italiano | `it-IT` |
+| Japanese | 日本語 | `ja-JP` |
+| Kannada | ಕನ್ನಡ | `kn-IN` |
+| Kazakh | Қазақ тілі | `kk-KZ` |
+| Khmer | ខ្មែរ | `km-KH` |
+| Konkani | कोंकणी | `kok-IN` |
+| Korean | 한국어 | `ko-KR` |
+| Kyrgyz | Кыргызча | `ky-KG` |
+| Lao | ລາວ | `lo-LA` |
+| Latvian | Latviešu | `lv-LV` |
+| Lithuanian | Lietuvių | `lt-LT` |
+| Luxembourgish | Lëtzebuergesch | `lb-LU` |
+| Macedonian | Македонски | `mk-MK` |
+| Malay | Bahasa Melayu | `ms-MY` |
+| Malayalam | മലയാളം | `ml-IN` |
+| Maltese | Malti | `mt-MT` |
+| Maori | Māori | `mi-NZ` |
+| Marathi | मराठी | `mr-IN` |
+| Nepali | नेपाली | `ne-NP` |
+| Norwegian Bokmål | Norsk bokmål | `nb-NO` |
+| Norwegian Nynorsk | Norsk nynorsk | `nn-NO` |
+| Odia | ଓଡ଼ିଆ | `or-IN` |
+| Persian (RTL) | فارسی | `fa-IR` |
+| Polish | Polski | `pl-PL` |
+| Portuguese (Brazil) | Português (Brasil) | `pt-BR` |
+| Portuguese (Portugal) | Português (Portugal) | `pt-PT` |
+| Punjabi | ਪੰਜਾਬੀ | `pa-IN` |
+| Quechua | Runasimi | `quz-PE` |
+| Romanian | Română | `ro-RO` |
+| Russian | Русский | `ru-RU` |
+| Scottish Gaelic | Gàidhlig | `gd-GB` |
+| Serbian (Cyrillic) | Српски (ћирилица) | `sr-Cyrl-RS` |
+| Serbian (Latin) | Srpski (latinica) | `sr-Latn-RS` |
+| Sinhala | සිංහල | `si-LK` |
+| Slovak | Slovenčina | `sk-SK` |
+| Slovenian | Slovenščina | `sl-SI` |
+| Spanish (Mexico) | Español (México) | `es-MX` |
+| Spanish (Spain) | Español (España) | `es-ES` |
+| Swedish | Svenska | `sv-SE` |
+| Tamil | தமிழ் | `ta-IN` |
+| Tatar | Татар | `tt-RU` |
+| Telugu | తెలుగు | `te-IN` |
+| Thai | ไทย | `th-TH` |
+| Turkish | Türkçe | `tr-TR` |
+| Ukrainian | Українська | `uk-UA` |
+| Urdu (RTL) | اردو | `ur-PK` |
+| Uyghur (RTL) | ئۇيغۇرچە | `ug-CN` |
+| Uzbek | Oʻzbek | `uz-Latn-UZ` |
+| Valencian | Valencià | `ca-ES-valencia` |
+| Vietnamese | Tiếng Việt | `vi-VN` |
+| Welsh | Cymraeg | `cy-GB` |
+
+</details>
 
 ## Privacy
 

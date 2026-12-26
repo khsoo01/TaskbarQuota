@@ -4,13 +4,53 @@ on:
   push:
     branches: [custom]
     tags: ['v*']
+  schedule:
+    - cron: '23 21 * * *'
   workflow_dispatch:
+
+concurrency:
+  group: custom-${{ github.event_name == 'push' && github.ref || 'upstream-sync' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  prepare:
+    if: github.event_name != 'push' && github.ref == 'refs/heads/custom'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.merge.outputs.sha }}
+      tag: ${{ steps.merge.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find latest stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/zioder/TaskbarQuota/releases/latest --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch --no-tags https://github.com/zioder/TaskbarQuota.git "refs/tags/$tag"
+          echo "UPSTREAM_TAG=$tag" >> "$GITHUB_ENV"
+          echo "UPSTREAM_SHA=$(git rev-parse 'FETCH_HEAD^{commit}')" >> "$GITHUB_ENV"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      - id: merge
+        shell: pwsh
+        run: ./tools/Merge-Upstream.ps1 -Tag $env:UPSTREAM_TAG -Commit $env:UPSTREAM_SHA
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.merge.outputs.sha
+        with:
+          name: merged-source
+          path: candidate.bundle
+          if-no-files-found: error
+          retention-days: 7
   build:
+    needs: prepare
+    if: "!cancelled() && (github.event_name == 'push' || (needs.prepare.result == 'success' && needs.prepare.outputs.sha != ''))"
     runs-on: windows-latest
     timeout-minutes: 35
     defaults:
@@ -20,10 +60,25 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.prepare.outputs.sha
+        with:
+          name: merged-source
+          path: ${{ runner.temp }}/candidate
+      - name: Check out the proposed merge
+        if: needs.prepare.outputs.sha
+        env:
+          EXPECTED: ${{ needs.prepare.outputs.sha }}
+        run: |
+          git fetch "$env:RUNNER_TEMP/candidate/candidate.bundle" refs/heads/sync-candidate
+          if ($LASTEXITCODE -or (git rev-parse FETCH_HEAD) -ne $env:EXPECTED) { throw 'Incorrect candidate' }
+          git checkout --detach $env:EXPECTED
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.x'
       - name: Validate version and run tests
+        env:
+          EXPECTED_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           $project = 'src/TaskbarQuota.App/TaskbarQuota.App.csproj'
           $version = ([xml](Get-Content $project -Raw)).SelectSingleNode('//PropertyGroup/Version').InnerText
@@ -31,6 +86,7 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
             throw 'Tag must match the project version.'
           }
+          if ($env:EXPECTED_TAG -and $env:EXPECTED_TAG -ne "v$version") { throw 'Wrong release version' }
           "CUSTOM_VERSION=$version" >> $env:GITHUB_ENV
           dotnet test tests/TaskbarQuota.Tests/TaskbarQuota.Tests.csproj -c Release -p:Platform=x64 -r win-x64
       - name: Build portable x64 package and installer
@@ -58,8 +114,10 @@ jobs:
           path: artifacts/
           if-no-files-found: error
   release:
-    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [prepare, build]
+    if: "!cancelled() && needs.build.result == 'success' && (github.ref_type == 'tag' || needs.prepare.outputs.sha != '')"
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag || github.ref_name }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -68,13 +126,62 @@ jobs:
         with:
           name: custom-x64
           path: artifacts
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: needs.prepare.outputs.sha
+        with:
+          fetch-depth: 0
+          path: fork
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.prepare.outputs.sha
+        with:
+          name: merged-source
+          path: ${{ runner.temp }}/candidate
+      - name: Verify packages
+        run: |
+          cd artifacts
+          sha256sum --check SHA256SUMS.txt
+          test -s "TaskbarQuotaSetup-${RELEASE_TAG#v}-x64.exe"
+          test -s TaskbarQuota-Custom-x64.zip
+      - name: Promote only the tested merge
+        if: needs.prepare.outputs.sha
+        working-directory: fork
+        env:
+          EXPECTED: ${{ needs.prepare.outputs.sha }}
+        run: |
+          git fetch "$RUNNER_TEMP/candidate/candidate.bundle" refs/heads/sync-candidate
+          test "$(git rev-parse FETCH_HEAD)" = "$EXPECTED"
+          test "$(git rev-parse "$EXPECTED^1")" = "$GITHUB_SHA"
+          upstream=$(git rev-parse "$EXPECTED^2")
+          refs=("$EXPECTED:refs/heads/custom" "$EXPECTED:refs/tags/$RELEASE_TAG")
+          if git merge-base --is-ancestor origin/main "$upstream"; then
+            refs+=("$upstream:refs/heads/main")
+          fi
+          git push --atomic origin "${refs[@]}"
       - name: Publish Custom release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd artifacts
-          sha256sum --check SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "TaskbarQuota Custom $GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "TaskbarQuota Custom $RELEASE_TAG" \
             --notes "Unofficial Windows x64 fork of zioder/TaskbarQuota. Unsigned installer and portable ZIP. See the README for setup and privacy notes." \
             *.exe *.zip SHA256SUMS.txt
+
+
+  notify:
+    needs: [prepare, build, release]
+    if: failure() && github.event_name != 'push' && github.ref == 'refs/heads/custom'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Report failure once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          title='Upstream sync needs review'
+          existing=$(gh issue list --state open --author 'github-actions[bot]' --json title --jq '.[] | select(.title == "Upstream sync needs review") | .title')
+          if [[ -z "$existing" ]]; then
+            gh issue create --title "$title" --body "Check the [failed workflow]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) and resolve the problem before closing this issue."
+          fi

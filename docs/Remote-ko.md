@@ -1,6 +1,6 @@
 # TaskbarQuota Custom · Windows x64
 
-[TaskbarQuota 1.4.3 원본](https://github.com/zioder/TaskbarQuota/tree/29f4e1d19e2fe183fa6bcfbd5c790e102a48f46f)을 수정한 로컬 빌드입니다. 원래 작업표시줄의 사용량 위젯과 작업 목록을 그대로 사용합니다.
+[TaskbarQuota 원본](https://github.com/zioder/TaskbarQuota)을 기반으로 한 커스텀 버전입니다. 버전의 앞 세 숫자가 원본 버전입니다. 원래 작업표시줄의 사용량 위젯과 작업 목록을 그대로 사용합니다.
 
 ## 실행과 복귀
 

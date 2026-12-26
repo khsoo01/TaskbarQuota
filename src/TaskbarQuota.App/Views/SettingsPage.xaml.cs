@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media;
 using TaskbarQuota.Diagnostics;
 using TaskbarQuota.AgentActivity;
 using TaskbarQuota.Helpers;
+using TaskbarQuota.Localization;
 using TaskbarQuota.Services;
 using TaskbarQuota.Taskbar;
 using TaskbarQuota.Usage;
@@ -26,6 +27,7 @@ namespace TaskbarQuota.Views
         private bool _suppressTaskbarPlacementEvents;
         private bool _suppressSurfaceEvents;
         private readonly DispatcherTimer _remoteStatusTimer = new() { Interval = System.TimeSpan.FromSeconds(2) };
+        private bool _suppressLanguageEvents;
         private Slider? _floatingOpacitySlider;
         private Slider? _floatingWindowOpacitySlider;
         // Per-provider controls, so changing one updates only its own row instead of rebuilding the list.
@@ -65,6 +67,7 @@ namespace TaskbarQuota.Views
             InitializeProviderOrder();
             BuildFloatingOpacitySlider();
             BuildFloatingWindowOpacitySlider();
+            BuildLanguageOptions();
             ThemeCombo.SelectedIndex = ThemeService.Current switch
             {
                 ElementTheme.Light => 1,
@@ -83,8 +86,14 @@ namespace TaskbarQuota.Views
             SetFloatingCardsEnabled(WidgetSettingsService.CurrentSurface == WidgetSurfaceMode.Floating);
             TaskbarPlacementCard.IsEnabled = WidgetSettingsService.CurrentSurface == WidgetSurfaceMode.Taskbar;
             // The tray menu can toggle click-through while this page is open.
-            Loaded += (_, _) => WidgetSettingsService.Changed += OnWidgetSettingsChanged;
-            Unloaded += (_, _) => WidgetSettingsService.Changed -= OnWidgetSettingsChanged;
+            Loaded += (_, _) =>
+            {
+                WidgetSettingsService.Changed -= OnWidgetSettingsChanged;
+                WidgetSettingsService.Changed += OnWidgetSettingsChanged;
+                LocalizationService.LanguageChanged -= OnLocalizationChanged;
+                LocalizationService.LanguageChanged += OnLocalizationChanged;
+            };
+            Unloaded += (_, _) => DetachStaticEvents();
             WidgetModeCombo.SelectedIndex = WidgetSettingsService.Current switch
             {
                 WidgetDisplayMode.PercentagesOnly => 1,
@@ -109,7 +118,7 @@ namespace TaskbarQuota.Views
             RebuildMutedProviderSettings();
             RebuildIconColorSettings();
             RefreshProviderOrder();
-            VersionLabel.Text = $"Version {AppVersion.GetDisplayLabel()}";
+            VersionLabel.Text = Loc.Format("Common_Version", AppVersion.GetDisplayLabel());
             if (GitHubStarService.IsMarkedStarred())
                 ShowStarred();
             Loaded += async (_, _) =>
@@ -120,6 +129,8 @@ namespace TaskbarQuota.Views
                 ProviderDiscoveryService.Changed -= OnProviderDiscoveryChanged;
                 ProviderDiscoveryService.Changed += OnProviderDiscoveryChanged;
                 await RefreshStartupToggleAsync();
+                if (!IsLoaded)
+                    return;
                 Log.Information(
                     $"Settings page loaded (surface={WidgetSettingsService.CurrentSurface}, layout={WidgetSettingsService.Current})");
                 ViewModel.ReloadProviders();
@@ -130,14 +141,29 @@ namespace TaskbarQuota.Views
                 RebuildIconColorSettings();
                 RefreshProviderOrder();
             };
-            Unloaded += (_, _) => ProviderDiscoveryService.Changed -= OnProviderDiscoveryChanged;
-            Unloaded += (_, _) => GitHubStarService.Changed -= OnStarStateChanged;
             _isInitializing = false;
+        }
+
+        protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
+        {
+            DetachStaticEvents();
+            base.OnNavigatedFrom(e);
+        }
+
+        private void DetachStaticEvents()
+        {
+            WidgetSettingsService.Changed -= OnWidgetSettingsChanged;
+            LocalizationService.LanguageChanged -= OnLocalizationChanged;
+            ProviderDiscoveryService.Changed -= OnProviderDiscoveryChanged;
+            GitHubStarService.Changed -= OnStarStateChanged;
+            DetachProviderOrderEvents();
         }
 
         private void OnProviderDiscoveryChanged(ProviderId id)
             => DispatcherQueue.TryEnqueue(() =>
             {
+                if (!IsLoaded)
+                    return;
                 string status = ViewModel.RefreshProviderStatus(id);
                 if (_providerRows.TryGetValue(id, out var row) && row.Status is { } text)
                     text.Text = status;
@@ -173,8 +199,8 @@ namespace TaskbarQuota.Views
                 _providerRows[item.Id] = toggles;
 
                 var content = new StackPanel { Spacing = 8, MinWidth = 180 };
-                content.Children.Add(CreateProviderToggleRow("Dashboard", item, ProviderToggleKind.Dashboard, toggles));
-                content.Children.Add(CreateProviderToggleRow("Widget", item, ProviderToggleKind.Widget, toggles));
+                content.Children.Add(CreateProviderToggleRow(Loc.Get("Settings_Provider_Dashboard"), item, ProviderToggleKind.Dashboard, toggles));
+                content.Children.Add(CreateProviderToggleRow(Loc.Get("Settings_Provider_Widget"), item, ProviderToggleKind.Widget, toggles));
                 content.Children.Add(CreateProviderPinRow(item, toggles));
                 card.Content = content;
 
@@ -195,7 +221,7 @@ namespace TaskbarQuota.Views
                     IsChecked = settings.IsProviderMuted(item.Id),
                     Tag = item,
                 };
-                AutomationProperties.SetName(checkBox, $"Mute notifications for {item.DisplayName}");
+                AutomationProperties.SetName(checkBox, Loc.Format("Settings_Muted_Automation", item.DisplayName));
                 checkBox.Checked += OnProviderMuteChanged;
                 checkBox.Unchecked += OnProviderMuteChanged;
                 _providerMuteControls[item.Id] = checkBox;
@@ -250,7 +276,7 @@ namespace TaskbarQuota.Views
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             row.Children.Add(new TextBlock
             {
-                Text = "Pin",
+                Text = Loc.Get("Settings_Provider_Pin"),
                 Width = 72,
                 VerticalAlignment = VerticalAlignment.Center,
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
@@ -389,8 +415,8 @@ namespace TaskbarQuota.Views
                     userChanged = true;
             };
 
-            var resetButton = new Button { Content = "Reset to default", HorizontalAlignment = HorizontalAlignment.Left };
-            AutomationProperties.SetName(resetButton, $"Reset {item.DisplayName} icon color");
+            var resetButton = new Button { Content = Loc.Get("Settings_IconColors_Reset"), HorizontalAlignment = HorizontalAlignment.Left };
+            AutomationProperties.SetName(resetButton, Loc.Format("Settings_IconColors_ResetAutomation", item.DisplayName));
 
             var flyoutContent = new StackPanel { Spacing = 8 };
             flyoutContent.Children.Add(picker);
@@ -429,7 +455,7 @@ namespace TaskbarQuota.Views
             };
 
             var swatchButton = new Button { Content = swatch, Flyout = flyout, Padding = new Thickness(8, 6, 8, 6) };
-            AutomationProperties.SetName(swatchButton, $"{item.DisplayName} icon color");
+            AutomationProperties.SetName(swatchButton, Loc.Format("Settings_IconColors_SwatchAutomation", item.DisplayName));
             AutomationProperties.SetAutomationId(swatchButton, $"IconColor_{item.Id}");
 
             return new CommunityToolkit.WinUI.Controls.SettingsCard
@@ -495,6 +521,77 @@ namespace TaskbarQuota.Views
                 WidgetSettingsService.SetPinnedProviderDisplay(item.Id, option.DisplayKey);
             RefreshProviderRow(item);
         }
+
+        private void BuildLanguageOptions()
+        {
+            _suppressLanguageEvents = true;
+            try
+            {
+                LanguageCombo.Items.Clear();
+                var detected = LocalizationService.DetectSystemLanguage();
+                LanguageCombo.Items.Add(new ComboBoxItem
+                {
+                    Content = Loc.Format("Settings_Language_SystemDefault", detected.PickerDisplayName),
+                    Tag = LocalizationService.SystemDefaultPreference,
+                });
+
+                foreach (var lang in SupportedLanguages.All)
+                {
+                    LanguageCombo.Items.Add(new ComboBoxItem
+                    {
+                        Content = lang.PickerDisplayName,
+                        Tag = lang.Code,
+                    });
+                }
+
+                string saved = LocalizationService.SavedPreference;
+                int selectedIndex = 0;
+                for (int i = 0; i < LanguageCombo.Items.Count; i++)
+                {
+                    if (LanguageCombo.Items[i] is ComboBoxItem { Tag: string tag }
+                        && string.Equals(tag, saved, System.StringComparison.OrdinalIgnoreCase))
+                    {
+                        selectedIndex = i;
+                        break;
+                    }
+                }
+                LanguageCombo.SelectedIndex = selectedIndex;
+            }
+            finally
+            {
+                _suppressLanguageEvents = false;
+            }
+        }
+
+        private void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isInitializing || _suppressLanguageEvents)
+                return;
+
+            if (LanguageCombo.SelectedItem is ComboBoxItem { Tag: string tag })
+                LocalizationService.SetLanguage(tag);
+        }
+
+        private void OnLocalizationChanged(object? sender, System.EventArgs e)
+            => DispatcherQueue.TryEnqueue(async () =>
+            {
+                BuildLanguageOptions();
+                VersionLabel.Text = Loc.Format("Common_Version", AppVersion.GetDisplayLabel());
+                if (_floatingOpacitySlider is not null)
+                    AutomationProperties.SetName(_floatingOpacitySlider, Loc.Get("Settings_FloatingOpacity_Header"));
+                if (_floatingWindowOpacitySlider is not null)
+                    AutomationProperties.SetName(_floatingWindowOpacitySlider, Loc.Get("Settings_FloatingWindowOpacity_Header"));
+                BuildTaskbarPlacementOptions();
+                BuildPinOptions();
+                ViewModel.ReloadProviders();
+                RebuildProviderSettings();
+                RebuildMutedProviderSettings();
+                RebuildIconColorSettings();
+                RefreshProviderOrder();
+                if (GitHubStarService.IsMarkedStarred())
+                    ShowStarred();
+                await RefreshStartupToggleAsync();
+            });
 
         private void OnThemeChanged(object sender, SelectionChangedEventArgs e)
         {
@@ -586,7 +683,7 @@ namespace TaskbarQuota.Views
                 TaskbarPlacementCombo.Items.Clear();
                 AddTaskbarPlacementOption(new("Primary quota · Secondary tasks", TaskbarPlacementMode.QuotaPrimary));
                 AddTaskbarPlacementOption(new("Primary tasks · Secondary quota", TaskbarPlacementMode.TasksPrimary));
-                AddTaskbarPlacementOption(new("All screens", TaskbarPlacementMode.AllDisplays));
+                AddTaskbarPlacementOption(new(Loc.Get("Settings_TaskbarScreens_All"), TaskbarPlacementMode.AllDisplays));
 
                 var seen = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
                 IReadOnlyList<TaskbarWindowTarget> targets = System.Array.Empty<TaskbarWindowTarget>();
@@ -616,7 +713,7 @@ namespace TaskbarQuota.Views
                         target.DisplayKey));
                 }
 
-                AddTaskbarPlacementOption(new("Adaptive (follow each agent)", TaskbarPlacementMode.Adaptive));
+                AddTaskbarPlacementOption(new(Loc.Get("Settings_TaskbarScreens_Adaptive"), TaskbarPlacementMode.Adaptive));
 
                 for (int i = 0; i < TaskbarPlacementCombo.Items.Count; i++)
                 {
@@ -647,17 +744,17 @@ namespace TaskbarQuota.Views
         {
             _pinOptions.Clear();
             _pinDisplayIdentities = [];
-            _pinOptions.Add(new("Not pinned", false));
+            _pinOptions.Add(new(Loc.Get("Settings_PinOption_NotPinned"), false));
 
             if (WidgetSettingsService.CurrentTaskbarPlacement != TaskbarPlacementMode.Adaptive)
             {
-                _pinOptions.Add(new("Pinned", true, MatchesAnyDestination: true));
+                _pinOptions.Add(new(Loc.Get("Settings_PinOption_Pinned"), true, MatchesAnyDestination: true));
                 return;
             }
 
             if (!TaskbarWindowTarget.TryFindAll(out var targets))
             {
-                _pinOptions.Add(new("Pinned", true, MatchesAnyDestination: true));
+                _pinOptions.Add(new(Loc.Get("Settings_PinOption_Pinned"), true, MatchesAnyDestination: true));
                 return;
             }
 
@@ -667,15 +764,15 @@ namespace TaskbarQuota.Views
                     .Select(group => group.First()));
             if (displays.Count < 2)
             {
-                _pinOptions.Add(new("Pinned", true, MatchesAnyDestination: true));
+                _pinOptions.Add(new(Loc.Get("Settings_PinOption_Pinned"), true, MatchesAnyDestination: true));
                 return;
             }
 
             var identities = displays.Select(target => target.ToIdentity()).ToList();
             _pinDisplayIdentities = identities;
-            _pinOptions.Add(new("Pinned — follow app", true));
+            _pinOptions.Add(new(Loc.Get("Settings_PinOption_FollowApp"), true));
             _pinOptions.Add(new(
-                "Pinned — all screens",
+                Loc.Get("Settings_PinOption_AllScreens"),
                 true,
                 WidgetSettingsService.AllDisplaysPinDestination));
 
@@ -683,7 +780,7 @@ namespace TaskbarQuota.Views
             {
                 var target = displays[i];
                 string screenName = TaskbarWindowTarget.FormatScreenLabel(i + 1, target.IsPrimary);
-                _pinOptions.Add(new($"Pinned — {screenName}", true, target.DisplayKey));
+                _pinOptions.Add(new(Loc.Format("Settings_PinOption_Screen", screenName), true, target.DisplayKey));
             }
 
             var known = displays.Select(target => target.DisplayKey)
@@ -698,7 +795,7 @@ namespace TaskbarQuota.Views
                 if (!known.Add(resolved))
                     continue;
 
-                _pinOptions.Add(new("Pinned — previously chosen screen (unavailable)", true, saved));
+                _pinOptions.Add(new(Loc.Get("Settings_PinOption_Unavailable"), true, saved));
             }
         }
 
@@ -757,7 +854,7 @@ namespace TaskbarQuota.Views
                 System.Math.Round(WidgetSettingsService.FloatingOpacity * 100),
                 35,
                 100);
-            AutomationProperties.SetName(slider, "Floating acrylic strength");
+            AutomationProperties.SetName(slider, Loc.Get("Settings_FloatingOpacity_Header"));
             AutomationProperties.SetAutomationId(slider, "SettingsFloatingOpacitySlider");
             slider.ValueChanged += OnFloatingOpacityChanged;
 
@@ -802,7 +899,7 @@ namespace TaskbarQuota.Views
                 System.Math.Round(WidgetSettingsService.FloatingWindowOpacity * 100),
                 min,
                 100);
-            AutomationProperties.SetName(slider, "Floating window opacity");
+            AutomationProperties.SetName(slider, Loc.Get("Settings_FloatingWindowOpacity_Header"));
             AutomationProperties.SetAutomationId(slider, "SettingsFloatingWindowOpacitySlider");
             slider.ValueChanged += OnFloatingWindowOpacityChanged;
 
@@ -833,6 +930,8 @@ namespace TaskbarQuota.Views
         private void OnStarStateChanged() =>
             _ = DispatcherQueue.TryEnqueue(() =>
             {
+                if (!IsLoaded)
+                    return;
                 if (GitHubStarService.IsMarkedStarred())
                     ShowStarred();
             });
@@ -846,7 +945,7 @@ namespace TaskbarQuota.Views
             }
 
             StarButton.IsEnabled = false;
-            StarButtonText.Text = "Starring...";
+            StarButtonText.Text = Loc.Get("Settings_Star_Starring");
             var result = await GitHubStarService.StarAsync();
             StarButton.IsEnabled = true;
 
@@ -857,16 +956,16 @@ namespace TaskbarQuota.Views
             }
 
             // No signed-in gh CLI: let the user star from the repo page instead.
-            StarButtonText.Text = "Star on GitHub";
+            StarButtonText.Text = Loc.Get("Settings_Star_Button");
             _ = Windows.System.Launcher.LaunchUriAsync(GitHubStarService.RepoUri);
         }
 
         private void ShowStarred()
         {
-            StarCard.Header = "Thanks for the star!";
-            StarCard.Description = "You starred TaskbarQuota on GitHub.";
+            StarCard.Header = Loc.Get("Settings_Star_ThanksHeader");
+            StarCard.Description = Loc.Get("Settings_Star_ThanksDescription");
             StarButtonIcon.Glyph = "";
-            StarButtonText.Text = "View on GitHub";
+            StarButtonText.Text = Loc.Get("Settings_Star_ViewOnGitHub");
             StarButton.Style = (Style)Application.Current.Resources["DefaultButtonStyle"];
         }
 
@@ -881,6 +980,8 @@ namespace TaskbarQuota.Views
         private void OnWidgetSettingsChanged(object? sender, System.EventArgs e)
             => DispatcherQueue.TryEnqueue(() =>
             {
+                if (!IsLoaded)
+                    return;
                 // Writing back the current value re-applies the same setting, which the Apply* methods
                 // ignore — no feedback loop with the slider/toggle change handlers.
                 if (FloatingClickThroughToggle.IsOn != WidgetSettingsService.FloatingClickThrough)
@@ -990,9 +1091,9 @@ namespace TaskbarQuota.Views
                 StartupToggle.IsOn = status.IsEnabled;
                 var guidance = new List<string>();
                 if (status.DisabledByUser)
-                    guidance.Add("Windows disabled this startup app. Re-enable TaskbarQuota in Windows Settings > Apps > Startup.");
+                    guidance.Add(Loc.Get("Settings_Startup_DisabledByWindows"));
                 if (status.HasOlderInstallerStartup)
-                    guidance.Add("An older TaskbarQuota installation also starts with Windows. Disable its startup entry or uninstall the older installation to avoid two widgets.");
+                    guidance.Add(Loc.Get("Settings_Startup_OlderInstall"));
                 StartupHelpText.Text = string.Join(" ", guidance);
                 StartupHelpText.Visibility = guidance.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             }

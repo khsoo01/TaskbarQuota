@@ -5,6 +5,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using TaskbarQuota.Localization;
 using TaskbarQuota.Usage;
 using TaskbarQuota.ViewModels;
 
@@ -43,6 +44,7 @@ namespace TaskbarQuota
             _viewModel.AvailableCards.CollectionChanged += Cards_CollectionChanged;
             _viewModel.SelectedCardChanged += ViewModel_SelectedCardChanged;
             WidgetSettingsService.Changed += OnWidgetSettingsChanged;
+            LocalizationService.LanguageChanged += OnWidgetSettingsChanged;
             Rebuild();
         }
 
@@ -62,6 +64,7 @@ namespace TaskbarQuota
 
             _disposed = true;
             WidgetSettingsService.Changed -= OnWidgetSettingsChanged;
+            LocalizationService.LanguageChanged -= OnWidgetSettingsChanged;
             _viewModel.Cards.CollectionChanged -= Cards_CollectionChanged;
             _viewModel.AvailableCards.CollectionChanged -= Cards_CollectionChanged;
             _viewModel.SelectedCardChanged -= ViewModel_SelectedCardChanged;
@@ -92,6 +95,28 @@ namespace TaskbarQuota
             _providerPageActive = active;
             if (!active)
                 _requestedProviderId = null;
+            bool wasSyncing = IsSyncing;
+            IsSyncing = true;
+            try
+            {
+                SyncSelection();
+            }
+            finally
+            {
+                IsSyncing = wasSyncing;
+            }
+        }
+
+        public void ActivateProvider(ProviderId? providerId)
+        {
+            _providerPageActive = true;
+            _requestedProviderId = providerId is { } id
+                && _viewModel.Cards.Any(card => card.ProviderId == id)
+                ? id
+                : null;
+            if (_requestedProviderId is { } activeId)
+                _viewModel.SelectProvider(activeId);
+
             bool wasSyncing = IsSyncing;
             IsSyncing = true;
             try
@@ -238,7 +263,7 @@ namespace TaskbarQuota
                 }
                 : null;
 
-            ToolTipService.SetToolTip(item, pinned ? $"{displayName} — pinned in the usage widget" : displayName);
+            ToolTipService.SetToolTip(item, pinned ? Loc.Format("Card_NavPinnedTooltip", displayName) : displayName);
         }
 
         /// <summary>

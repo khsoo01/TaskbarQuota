@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using TaskbarQuota.Localization;
 using TaskbarQuota.Usage;
 
 namespace TaskbarQuota.ViewModels
@@ -23,6 +24,8 @@ namespace TaskbarQuota.ViewModels
         private readonly Dictionary<ProviderId, string> _cardSignatures = new();
         private readonly DashboardProviderSelection _providerSelection = new();
         private string? _widgetCardSignature;
+        private Dictionary<ProviderId, UsageHistory> _lastHistoryOverrideRefs = new();
+        private DateTime _lastHistoryOverrideDay;
 
         public ObservableCollection<ProviderCardViewModel> Cards { get; } = new();
         public ObservableCollection<ProviderCardViewModel> AvailableCards { get; } = new();
@@ -54,6 +57,7 @@ namespace TaskbarQuota.ViewModels
             WidgetSettingsService.UsageBarColorModeChanged += OnPercentageModeChanged;
             WidgetSettingsService.Changed += OnWidgetSettingsChanged;
             WidgetSettingsService.DashboardCompositionChanged += OnDashboardCompositionChanged;
+            LocalizationService.LanguageChanged += OnLanguageChanged;
             UsageCoordinator.Instance.StateChanged += OnCoordinatorStateChanged;
             UsageCoordinator.Instance.ActiveProviderChanged += OnActiveProviderChanged;
         }
@@ -136,7 +140,7 @@ namespace TaskbarQuota.ViewModels
         {
             if (IsRefreshing) return;
             IsRefreshing = true;
-            StatusText = "Refreshing...";
+            StatusText = Loc.Get("Common_Refreshing");
             try
             {
                 await LoadProgressiveAsync(force: true);
@@ -158,6 +162,13 @@ namespace TaskbarQuota.ViewModels
 
         private void OnDashboardCompositionChanged(object? sender, EventArgs e)
             => _dispatcher.TryEnqueue(() => UpdateCards(_lastResults, _lastActive, force: true));
+
+        private void OnLanguageChanged(object? sender, EventArgs e)
+            => _dispatcher.TryEnqueue(() =>
+            {
+                UpdateCards(_lastResults, _lastActive, force: true);
+                TotalSpend.RefreshLocalization();
+            });
 
         private void RefreshCardsVisibility()
         {
@@ -188,7 +199,7 @@ namespace TaskbarQuota.ViewModels
                 if (!ReferenceEquals(_loadCts, cts))
                     return;
                 UpdateCards(results, active);
-                StatusText = force ? "Refreshing..." : "Loading...";
+                StatusText = force ? Loc.Get("Common_Refreshing") : Loc.Get("Common_Loading");
             });
 
             try
@@ -240,7 +251,7 @@ namespace TaskbarQuota.ViewModels
                             refreshUsageSnapshot: true,
                             usageResults: completed.UsageResults);
                         TotalSpend.IsLoading = false;
-                        StatusText = $"Updated at {DateTime.Now:HH:mm:ss}";
+                        StatusText = Loc.Format("Dashboard_UpdatedAt", $"{DateTime.Now:HH:mm:ss}");
                     });
                 }
             }
@@ -300,12 +311,22 @@ namespace TaskbarQuota.ViewModels
                 .Where(r => ProviderDiscoveryService.ShouldShowInAvailable(r, active))
                 .ToList();
 
-            var historyOverrides = (usageResults ?? Array.Empty<UsageResult>())
-                .Where(result => result.Fetch?.Usage.UsageHistory is not null)
-                .ToDictionary(result => result.Id, result => result.Fetch!.Usage.UsageHistory!);
-            bool refreshProviderHistory = refreshUsageSnapshot && historyOverrides.Count > 0;
-            SyncCardCollection(Cards, dashboardResults, active, force || refreshProviderHistory, historyOverrides);
-            SyncCardCollection(AvailableCards, availableResults, active: null, force: force || refreshProviderHistory, historyOverrides);
+            Dictionary<ProviderId, UsageHistory> effectiveOverrides;
+            if (usageResults is not null)
+            {
+                effectiveOverrides = usageResults
+                    .Where(result => result.Fetch?.Usage.UsageHistory is not null)
+                    .ToDictionary(result => result.Id, result => result.Fetch!.Usage.UsageHistory!);
+                _lastHistoryOverrideRefs = effectiveOverrides;
+                _lastHistoryOverrideDay = DateTime.Today;
+            }
+            else
+            {
+                effectiveOverrides = _lastHistoryOverrideRefs;
+            }
+
+            SyncCardCollection(Cards, dashboardResults, active, force, effectiveOverrides);
+            SyncCardCollection(AvailableCards, availableResults, active: null, force: force, effectiveOverrides);
             // Populate the spend snapshot only from a complete usage-history pass. Progressive quota
             // updates and per-provider callbacks would otherwise flip HasSpendData early and flash a
             // partially-populated Cost surface before the full history is ready.
@@ -316,7 +337,7 @@ namespace TaskbarQuota.ViewModels
                 ? Visibility.Visible
                 : Visibility.Collapsed;
 
-            RestoreSelectedCard(selectedProviderId, force || refreshProviderHistory, historyOverrides);
+            RestoreSelectedCard(selectedProviderId, force, effectiveOverrides);
 
             UpdateDetailContentMetrics(SelectedCard);
 
@@ -349,13 +370,13 @@ namespace TaskbarQuota.ViewModels
             for (int targetIndex = 0; targetIndex < results.Count; targetIndex++)
             {
                 var result = results[targetIndex];
-                var signature = BuildCardSignature(result, result.Id == active);
+                UsageHistory? historyOverride = null;
+                historyOverrides?.TryGetValue(result.Id, out historyOverride);
+                var signature = BuildCardSignature(result, result.Id == active, historyOverride);
                 var existingIndex = IndexOfCard(collection, result.Id);
 
                 if (existingIndex < 0)
                 {
-                    UsageHistory? historyOverride = null;
-                    historyOverrides?.TryGetValue(result.Id, out historyOverride);
                     var card = new ProviderCardViewModel(result, result.Id == active, historyOverride);
                     collection.Insert(targetIndex, card);
                     if (ReferenceEquals(collection, Cards) && SelectedCard is null)
@@ -370,8 +391,6 @@ namespace TaskbarQuota.ViewModels
                 if (force || !_cardSignatures.TryGetValue(result.Id, out var previous) || previous != signature)
                 {
                     var wasSelected = SelectedCard?.ProviderId == result.Id;
-                    UsageHistory? historyOverride = null;
-                    historyOverrides?.TryGetValue(result.Id, out historyOverride);
                     var card = new ProviderCardViewModel(result, result.Id == active, historyOverride);
                     collection[targetIndex] = card;
                     if (ReferenceEquals(collection, Cards) && wasSelected)
@@ -411,16 +430,16 @@ namespace TaskbarQuota.ViewModels
                 if (result is null && service.TryGetCached(providerId, out var cached))
                     result = cached;
                 if (result is null && service.Get(providerId) is { } provider)
-                    result = UsageResult.Pending(providerId, provider, "Loading...");
+                    result = UsageResult.Pending(providerId, provider, Loc.Get("Common_Loading"));
 
                 if (result is not null)
                 {
                     bool isActive = providerId == UsageCoordinator.Instance.ActiveProvider;
-                    var signature = BuildCardSignature(result, isActive);
+                    UsageHistory? historyOverride = null;
+                    historyOverrides?.TryGetValue(providerId, out historyOverride);
+                    var signature = BuildCardSignature(result, isActive, historyOverride);
                     if (force || SelectedCard?.ProviderId != providerId || _widgetCardSignature != signature)
                     {
-                        UsageHistory? historyOverride = null;
-                        historyOverrides?.TryGetValue(providerId, out historyOverride);
                         SelectedCard = new ProviderCardViewModel(result, isActive, historyOverride);
                         _widgetCardSignature = signature;
                     }
@@ -531,7 +550,7 @@ namespace TaskbarQuota.ViewModels
             return -1;
         }
 
-        private static string BuildCardSignature(UsageResult r, bool isActive)
+        internal static string BuildCardSignature(UsageResult r, bool isActive, UsageHistory? historyOverride = null)
         {
             var sb = new StringBuilder()
                 .Append(r.Id).Append('|')
@@ -541,8 +560,10 @@ namespace TaskbarQuota.ViewModels
                 .Append(r.Source.Kind).Append('|')
                 .Append(r.Source.DisplayName);
 
-            if (r.History is { } history)
+            var effectiveHistory = r.History ?? historyOverride;
+            if (effectiveHistory is { } history)
             {
+                sb.Append('|').Append(DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
                 AppendUsagePeriod(sb, history.Today);
                 AppendUsagePeriod(sb, history.Yesterday);
                 AppendUsagePeriod(sb, history.Last30Days);
@@ -632,6 +653,7 @@ namespace TaskbarQuota.ViewModels
             WidgetSettingsService.UsageBarColorModeChanged -= OnPercentageModeChanged;
             WidgetSettingsService.Changed -= OnWidgetSettingsChanged;
             WidgetSettingsService.DashboardCompositionChanged -= OnDashboardCompositionChanged;
+            LocalizationService.LanguageChanged -= OnLanguageChanged;
             UsageCoordinator.Instance.StateChanged -= OnCoordinatorStateChanged;
             UsageCoordinator.Instance.ActiveProviderChanged -= OnActiveProviderChanged;
             _loadCts?.Cancel();

@@ -18,6 +18,7 @@ using TaskbarQuota.Controls;
 using TaskbarQuota.AgentActivity;
 using TaskbarQuota.Diagnostics;
 using TaskbarQuota.Interop;
+using TaskbarQuota.Localization;
 using TaskbarQuota.Services;
 using TaskbarQuota.Taskbar;
 using TaskbarQuota.Usage;
@@ -33,6 +34,9 @@ namespace TaskbarQuota
     public sealed partial class FlyoutWindow : Window
     {
         private IntPtr _widgetHandle;
+        private TaskbarEdge? _anchorEdge;
+        private FlyoutOpenDirection _lastOpenDirection = FlyoutOpenDirection.BottomToTop;
+        private Storyboard? _openStoryboard;
         private bool _shown;
         private bool _prewarmed;
         private bool _dashboardLoaded;
@@ -77,6 +81,8 @@ namespace TaskbarQuota
 
             SystemBackdrop = new DesktopAcrylicBackdrop();
             ThemeService.Register(Root);
+            LocalizationService.RegisterFlowDirection(Root);
+            LocalizationService.LanguageChanged += OnLanguageChanged;
             Root.Loaded += (_, _) => RegisterWindowSizeHooks();
             _boundsUpdateTimer = DispatcherQueue.CreateTimer();
             _boundsUpdateTimer.Interval = BoundsCoalesceDelay;
@@ -120,6 +126,8 @@ namespace TaskbarQuota
             Closed -= OnClosed;
             Activated -= OnActivated;
             ThemeService.Unregister(Root);
+            LocalizationService.UnregisterFlowDirection(Root);
+            LocalizationService.LanguageChanged -= OnLanguageChanged;
             WidgetSettingsService.Changed -= OnWidgetSettingsChanged;
             AgentActivityService.Instance.Changed -= OnActivityChanged;
             _dashboardViewModel.Cards.CollectionChanged -= DashboardCards_CollectionChanged;
@@ -138,6 +146,15 @@ namespace TaskbarQuota
                 UpdateSurfaceControls();
             });
 
+        private void OnLanguageChanged(object? sender, EventArgs e)
+            => DispatcherQueue.TryEnqueue(() =>
+            {
+                SyncProviderStripPins();
+                UpdateActivityControls();
+                UpdateSurfaceControls();
+                RenderActivity(AgentActivityService.Instance.Snapshot);
+            });
+
         private void OnActivated(object sender, WindowActivatedEventArgs args)
         {
             Log.Debug($"[cost-flyout] activated state={args.WindowActivationState} showingCost={_showingCost} shown={_shown} foreground=0x{User32.GetForegroundWindow().ToInt64():X} widget=0x{_widgetHandle.ToInt64():X}");
@@ -149,7 +166,7 @@ namespace TaskbarQuota
             }
         }
 
-        public void ToggleAbove(IntPtr widgetHandle, ProviderId provider)
+        public void ToggleAbove(IntPtr widgetHandle, ProviderId provider, TaskbarEdge? anchorEdge = null)
         {
             if (FlyoutNavigation.ShouldHideProvider(
                 _shown, _showingActivity, _showingCost, _widgetHandle, widgetHandle,
@@ -159,10 +176,10 @@ namespace TaskbarQuota
                 return;
             }
 
-            ShowAbove(widgetHandle, provider);
+            ShowAbove(widgetHandle, provider, anchorEdge);
         }
 
-        public void ToggleActivityAbove(IntPtr widgetHandle, string? selectedActivityId = null)
+        public void ToggleActivityAbove(IntPtr widgetHandle, string? selectedActivityId = null, TaskbarEdge? anchorEdge = null)
         {
             if (_shown && _showingActivity && _selectedActivityId == selectedActivityId)
             {
@@ -170,7 +187,7 @@ namespace TaskbarQuota
                 return;
             }
 
-            ShowActivityAbove(widgetHandle, selectedActivityId);
+            ShowActivityAbove(widgetHandle, selectedActivityId, anchorEdge);
         }
 
         /// <summary>
@@ -210,11 +227,11 @@ namespace TaskbarQuota
             ContentFrame.Navigate(typeof(CostPage), true, new SuppressNavigationTransitionInfo());
         }
 
-        public void ShowAbove(IntPtr widgetHandle, ProviderId provider)
-            => ShowSurfaceAbove(widgetHandle, showActivity: false, selectedActivityId: null, provider);
+        public void ShowAbove(IntPtr widgetHandle, ProviderId provider, TaskbarEdge? anchorEdge = null)
+            => ShowSurfaceAbove(widgetHandle, showActivity: false, selectedActivityId: null, provider, anchorEdge);
 
-        public void ShowActivityAbove(IntPtr widgetHandle, string? selectedActivityId = null)
-            => ShowSurfaceAbove(widgetHandle, showActivity: true, selectedActivityId);
+        public void ShowActivityAbove(IntPtr widgetHandle, string? selectedActivityId = null, TaskbarEdge? anchorEdge = null)
+            => ShowSurfaceAbove(widgetHandle, showActivity: true, selectedActivityId, provider: null, anchorEdge);
 
         private void ShowCostPage()
         {
@@ -230,9 +247,16 @@ namespace TaskbarQuota
             ScheduleFlyoutBoundsUpdate();
         }
 
-        private void ShowSurfaceAbove(IntPtr widgetHandle, bool showActivity, string? selectedActivityId, ProviderId? provider = null)
+        private void ShowSurfaceAbove(
+            IntPtr widgetHandle,
+            bool showActivity,
+            string? selectedActivityId,
+            ProviderId? provider = null,
+            TaskbarEdge? anchorEdge = null)
         {
+            bool wasAlreadyShown = _shown;
             _widgetHandle = widgetHandle;
+            _anchorEdge = anchorEdge;
             _selectedActivityId = showActivity ? selectedActivityId : null;
             _showingCost = false;
             EnsureDashboardLoaded();
@@ -246,25 +270,84 @@ namespace TaskbarQuota
             if (!showActivity && provider is { } clickedProvider)
                 _dashboardViewModel.SelectWidgetProvider(clickedProvider);
 
-            PresentAbove();
+            PresentAbove(animateEntrance: !wasAlreadyShown);
             // ItemsForDisplay puts the requested session first. Scroll once for a user
             // opening it, never on subsequent scans, and do not enqueue a focus request.
             if (_shown && _showingActivity && _selectedActivityId is not null)
                 ActivityScrollViewer.ChangeView(null, 0d, null, disableAnimation: true);
         }
 
-        private void PresentAbove()
+        private void PresentAbove(bool animateEntrance = true)
         {
             Log.Debug("[cost-flyout] present above");
             _shown = true;
             ScheduleActivityElapsed(DateTimeOffset.Now);
             UpdateSurfaceControls();
             ApplyFlyoutBounds();
+            if (animateEntrance)
+                PlayOpenAnimation(_lastOpenDirection);
             GetAppWindow().Show();
             ActivateFlyout();
             ScheduleFlyoutBoundsUpdate();
 
             _ = UpdateAvailabilityService.Instance.CheckSilentlyAsync();
+        }
+
+        private void PlayOpenAnimation(FlyoutOpenDirection direction)
+        {
+            try
+            {
+                _openStoryboard?.Stop();
+
+                const double horizontalSlidePx = 22;
+                const double verticalSlidePx = 16;
+                string axisProperty = direction is FlyoutOpenDirection.LeftToRight or FlyoutOpenDirection.RightToLeft
+                    ? "X"
+                    : "Y";
+                double fromOffset = direction switch
+                {
+                    FlyoutOpenDirection.LeftToRight => -horizontalSlidePx,
+                    FlyoutOpenDirection.RightToLeft => horizontalSlidePx,
+                    FlyoutOpenDirection.TopToBottom => -verticalSlidePx,
+                    _ => verticalSlidePx,
+                };
+
+                RootTranslate.X = 0;
+                RootTranslate.Y = 0;
+                Root.Opacity = 1;
+
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                var slide = new DoubleAnimation
+                {
+                    From = fromOffset,
+                    To = 0,
+                    Duration = TimeSpan.FromMilliseconds(190),
+                    EasingFunction = ease,
+                };
+                Storyboard.SetTarget(slide, RootTranslate);
+                Storyboard.SetTargetProperty(slide, axisProperty);
+
+                var fade = new DoubleAnimation
+                {
+                    From = 0.2,
+                    To = 1.0,
+                    Duration = TimeSpan.FromMilliseconds(150),
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                };
+                Storyboard.SetTarget(fade, Root);
+                Storyboard.SetTargetProperty(fade, "Opacity");
+
+                _openStoryboard = new Storyboard();
+                _openStoryboard.Children.Add(slide);
+                _openStoryboard.Children.Add(fade);
+                _openStoryboard.Begin();
+            }
+            catch
+            {
+                RootTranslate.X = 0;
+                RootTranslate.Y = 0;
+                Root.Opacity = 1;
+            }
         }
 
         private void ActivateFlyout()
@@ -367,9 +450,9 @@ namespace TaskbarQuota
                 Math.Round(WidgetSettingsService.FloatingOpacity * 100),
                 35,
                 100);
-            AutomationProperties.SetName(slider, "Floating acrylic strength");
+            AutomationProperties.SetName(slider, Loc.Get("Settings_FloatingOpacity_Header"));
             AutomationProperties.SetAutomationId(slider, "FlyoutFloatingOpacitySlider");
-            ToolTipService.SetToolTip(slider, "Floating Acrylic strength (or scroll the floating window). Lower reveals more of the blurred desktop.");
+            ToolTipService.SetToolTip(slider, Loc.Get("Settings_FloatingOpacity_Description"));
             slider.ValueChanged += FloatingOpacitySlider_ValueChanged;
 
             FloatingOpacitySliderHost.Children.Clear();
@@ -384,25 +467,17 @@ namespace TaskbarQuota
             {
                 bool floating = WidgetSettingsService.CurrentSurface == WidgetSurfaceMode.Floating;
                 FloatingSurfaceButton.IsChecked = floating;
-                FloatingSurfaceButtonLabel.Text = floating ? "Floating" : "Taskbar";
-                ToolTipService.SetToolTip(FloatingSurfaceButton,
-                    floating
-                        ? "Switch back to the taskbar widget"
-                        : "Show usage as a floating always-on-top window");
-                AutomationProperties.SetName(FloatingSurfaceButton,
-                    floating
-                        ? "Show usage in the taskbar"
-                        : "Show usage as floating window");
+                FloatingSurfaceButtonLabel.Text = floating ? Loc.Get("Flyout_Floating") : Loc.Get("Flyout_Taskbar");
+                ToolTipService.SetToolTip(FloatingSurfaceButton, Loc.Get("Flyout_FloatingTooltip"));
+                AutomationProperties.SetName(FloatingSurfaceButton, Loc.Get("Flyout_FloatingAutomation"));
 
                 int percent = (int)Math.Round(WidgetSettingsService.FloatingOpacity * 100);
                 if (_floatingOpacitySlider is { } slider)
                 {
                     slider.Value = percent;
                     slider.IsEnabled = floating;
-                    ToolTipService.SetToolTip(slider,
-                        floating
-                            ? "Floating acrylic strength"
-                            : "Acrylic strength applies when floating window mode is on");
+                    AutomationProperties.SetName(slider, Loc.Get("Settings_FloatingOpacity_Header"));
+                    ToolTipService.SetToolTip(slider, Loc.Get("Settings_FloatingOpacity_Header"));
                 }
                 FloatingOpacityLabel.Text = $"{percent}%";
                 FloatingOpacityLabel.Opacity = floating ? 0.9 : 0.45;
@@ -451,7 +526,7 @@ namespace TaskbarQuota
             var now = DateTimeOffset.Now;
             var items = snapshot.ItemsForDisplay(_selectedActivityId);
             bool monitoringEnabled = WidgetSettingsService.EnableAgentActivityMonitoring;
-            ActivityEmptyState.Text = monitoringEnabled ? "No recent agent activity" : "Agent activity monitoring is off";
+            ActivityEmptyState.Text = monitoringEnabled ? Loc.Get("Flyout_NoRecentActivity") : Loc.Get("Flyout_MonitoringOff");
             ActivityEmptyState.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             ActivityScrollViewer.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             string listName = "Agent activity list";
@@ -497,7 +572,7 @@ namespace TaskbarQuota
                 if (hasStep)
                     text.Children.Add(new TextBlock { Text = item.Step, Foreground = mutedTextBrush, TextTrimming = TextTrimming.CharacterEllipsis, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] });
                 if (item.SubagentCount > 0)
-                    text.Children.Add(new TextBlock { Text = $"▸ {item.SubagentCount} subagents", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] });
+                    text.Children.Add(new TextBlock { Text = $"▸ {Loc.Format("Activity_Subagents", item.SubagentCount)}", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] });
                 Grid.SetColumn(text, 1);
                 row.Children.Add(text);
                 if (CanDismissActivity(item))
@@ -607,7 +682,7 @@ namespace TaskbarQuota
                 return item.Id.StartsWith("claude-ssh:", StringComparison.Ordinal) ? "Claude SSH" : "Claude Remote Control";
             if (item.RemoteProject is not null)
                 return $"{provider} Remote";
-            return string.IsNullOrWhiteSpace(item.Host) ? provider : $"{provider} through {item.Host}";
+            return string.IsNullOrWhiteSpace(item.Host) ? provider : Loc.Format("Activity_ProviderThroughHost", provider, item.Host);
         }
 
         private static string ActivityTitle(AgentActivityItem item)
@@ -770,10 +845,31 @@ namespace TaskbarQuota
                     };
                 }
 
+                // Prefer the explicit taskbar edge passed by TaskBarWidget; fall back to anchor
+                // geometry inference when opened from a floating widget or external handle.
+                TaskbarEdge edge;
+                if (_anchorEdge is { } explicitEdge)
+                {
+                    edge = explicitEdge;
+                }
+                else if (wr.bottom - wr.top > wr.right - wr.left)
+                {
+                    int distToWorkLeft = wr.left - work.left;
+                    int distToWorkRight = work.right - wr.right;
+                    edge = distToWorkLeft <= distToWorkRight
+                        ? TaskbarEdge.Left
+                        : TaskbarEdge.Right;
+                }
+                else
+                {
+                    edge = TaskbarEdge.Bottom;
+                }
+
                 var placement = FlyoutLayout.ComputePlacement(
                     wr.left, wr.top, wr.right, wr.bottom,
                     work.left, work.top, work.right, work.bottom,
-                    w, h, gap);
+                    w, h, gap, edge);
+                _lastOpenDirection = placement.Direction;
 
                 var bounds = new RectInt32(
                     placement.X, placement.Y, placement.Width, placement.Height);
@@ -829,6 +925,7 @@ namespace TaskbarQuota
             _selectedActivityId = null;
             _activityElapsedTimer.Stop();
             _lastAppliedBounds = null;
+            _openStoryboard?.Stop();
             GetAppWindow().Hide();
             if (acknowledge)
                 AgentActivityService.Instance.AcknowledgeAll();
@@ -972,8 +1069,8 @@ namespace TaskbarQuota
             string? fixedDisplay = WidgetSettingsService.GetPinnedProviderDisplay(id);
             TaskbarWindowTarget.TryFindAll(out var pinDisplays);
             string pinDescription = fixedDisplay is null
-                ? "pinned — follows app screen"
-                : $"pinned to {TaskbarWindowTarget.GetDisplayLabel(fixedDisplay, pinDisplays)}";
+                ? Loc.Get("Flyout_PinnedFollowsApp")
+                : Loc.Format("Flyout_PinnedToDisplay", TaskbarWindowTarget.GetDisplayLabel(fixedDisplay, pinDisplays));
             ToolTipService.SetToolTip(button, pinned ? $"{displayName} — {pinDescription}" : displayName);
         }
 
