@@ -576,6 +576,7 @@ namespace TaskbarQuota.Views
             => DispatcherQueue.TryEnqueue(async () =>
             {
                 BuildLanguageOptions();
+                RefreshClaudeRemoteStatus();
                 VersionLabel.Text = Loc.Format("Common_Version", AppVersion.GetDisplayLabel());
                 if (_floatingOpacitySlider is not null)
                     AutomationProperties.SetName(_floatingOpacitySlider, Loc.Get("Settings_FloatingOpacity_Header"));
@@ -668,10 +669,10 @@ namespace TaskbarQuota.Views
 
         private void RefreshClaudeRemoteStatus()
         {
-            ClaudeRemoteStatus.Text = !WidgetSettingsService.ShowClaudeRemoteSessions ? "Off"
+            ClaudeRemoteStatus.Text = !WidgetSettingsService.ShowClaudeRemoteSessions ? Loc.Get("Custom_Off")
                 : !WidgetSettingsService.EnableAgentActivityMonitoring
                 || ProviderDiscoveryService.IsExplicitlyDisabled(ProviderId.Claude)
-                ? "Enable Claude and activity monitoring."
+                ? Loc.Get("Custom_Enable")
                 : ClaudeRemoteActivityReader.Status;
         }
 
@@ -681,8 +682,8 @@ namespace TaskbarQuota.Views
             try
             {
                 TaskbarPlacementCombo.Items.Clear();
-                AddTaskbarPlacementOption(new("Primary quota · Secondary tasks", TaskbarPlacementMode.QuotaPrimary));
-                AddTaskbarPlacementOption(new("Primary tasks · Secondary quota", TaskbarPlacementMode.TasksPrimary));
+                AddTaskbarPlacementOption(new(Loc.Get("Custom_QuotaPrimary"), TaskbarPlacementMode.QuotaPrimary));
+                AddTaskbarPlacementOption(new(Loc.Get("Custom_TasksPrimary"), TaskbarPlacementMode.TasksPrimary));
                 AddTaskbarPlacementOption(new(Loc.Get("Settings_TaskbarScreens_All"), TaskbarPlacementMode.AllDisplays));
 
                 var seen = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);

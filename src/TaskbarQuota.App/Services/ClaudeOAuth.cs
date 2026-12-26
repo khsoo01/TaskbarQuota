@@ -181,7 +181,7 @@ namespace TaskbarQuota.Services
                     return null;
             }
             throw new ProviderException(ProviderErrorKind.Other,
-                "Claude sign-in refresh temporarily unavailable. Retrying automatically.");
+                TaskbarQuota.Localization.Loc.Get("Custom_Retry"));
         }
 
         /// <summary>

@@ -498,7 +498,7 @@ public sealed partial class AgentActivitySummary : UserControl
                 || (activityProvider is ProviderId.OpenCodeGo && active is ProviderId.OpenCode));
 
     internal static string ActivityTitle(AgentActivityItem item)
-        => item.RemoteProject is not null ? $"Remote · {item.Title}"
+        => item.RemoteProject is not null ? Loc.Format("Custom_Title", item.Title)
             : !string.IsNullOrWhiteSpace(item.Host)
             && string.Equals(item.Title, ProviderDisplayName(item.Provider), StringComparison.OrdinalIgnoreCase)
             ? Loc.Format("Activity_ProviderThroughHost", ProviderDisplayName(item.Provider), item.Host)

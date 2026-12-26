@@ -551,7 +551,7 @@ namespace TaskbarQuota.Taskbar
                 () => ToggleActivityFlyout(anchorHandle: null, selectedActivityId: null)));
             _moveMenuItem = new PopupMenuItem(Loc.Get("Tray_MoveWidget"), (_, _) => _dispatcher?.TryEnqueue(StartMoveActiveSurface));
             _resetMenuItem = new PopupMenuItem(Loc.Get("Tray_ResetPositions"), (_, _) => _dispatcher?.TryEnqueue(ResetActiveSurfacePositions));
-            _leftLockMenuItem = new PopupMenuItem("Lock widgets to the left", (_, _) => _dispatcher?.TryEnqueue(
+            _leftLockMenuItem = new PopupMenuItem(Loc.Get("Custom_Lock"), (_, _) => _dispatcher?.TryEnqueue(
                 () => WidgetSettingsService.ApplyLockTaskbarLeft(!WidgetSettingsService.LockTaskbarLeft)));
             UpdateTrayPositionCommands();
             // Always reachable escape hatch: a click-through floating window cannot be right-clicked.
@@ -664,6 +664,7 @@ namespace TaskbarQuota.Taskbar
             {
                 if (_openMenuItem is not null) _openMenuItem.Text = Loc.Get("Tray_OpenApp");
                 if (_activityMenuItem is not null) _activityMenuItem.Text = Loc.Get("Tray_OpenActivity");
+                if (_leftLockMenuItem is not null) _leftLockMenuItem.Text = Loc.Get("Custom_Lock");
                 if (_moveMenuItem is not null) _moveMenuItem.Text = Loc.Get("Tray_MoveWidget");
                 if (_resetMenuItem is not null) _resetMenuItem.Text = Loc.Get("Tray_ResetPositions");
                 if (_clickThroughMenuItem is not null) _clickThroughMenuItem.Text = Loc.Get("Tray_FloatingClickThrough");

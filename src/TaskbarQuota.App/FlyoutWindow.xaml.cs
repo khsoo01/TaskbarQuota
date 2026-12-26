@@ -529,7 +529,7 @@ namespace TaskbarQuota
             ActivityEmptyState.Text = monitoringEnabled ? Loc.Get("Flyout_NoRecentActivity") : Loc.Get("Flyout_MonitoringOff");
             ActivityEmptyState.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             ActivityScrollViewer.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            string listName = "Agent activity list";
+            string listName = Loc.Get("Custom_List");
 
             foreach (var item in items)
             {
@@ -556,7 +556,7 @@ namespace TaskbarQuota
                 {
                     card.BorderBrush = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
                     card.BorderThickness = new Thickness(2);
-                    listName = $"Selected agent activity. {accessibleName}";
+                    listName = Loc.Format("Custom_Selected", accessibleName);
                 }
                 var row = new Grid { ColumnSpacing = 10 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
@@ -679,9 +679,9 @@ namespace TaskbarQuota
         {
             var provider = ActivityProviderDisplayName(item.Provider);
             if (item.IsClaudeRemote)
-                return item.Id.StartsWith("claude-ssh:", StringComparison.Ordinal) ? "Claude SSH" : "Claude Remote Control";
+                return item.Id.StartsWith("claude-ssh:", StringComparison.Ordinal) ? "Claude SSH" : Loc.Get("Custom_Claude");
             if (item.RemoteProject is not null)
-                return $"{provider} Remote";
+                return Loc.Format("Custom_Provider", provider);
             return string.IsNullOrWhiteSpace(item.Host) ? provider : Loc.Format("Activity_ProviderThroughHost", provider, item.Host);
         }
 

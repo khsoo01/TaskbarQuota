@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Threading;
 using Microsoft.Data.Sqlite;
 using TaskbarQuota.Usage;
+using TaskbarQuota.Localization;
 
 namespace TaskbarQuota.AgentActivity;
 
@@ -91,12 +92,12 @@ internal sealed class CodexRemoteActivityReader
                 : AgentActivityScanner.SessionStatus(true, false, at, now);
             var step = status switch
             {
-                AgentActivityStatus.Failed => "Remote start failed",
-                AgentActivityStatus.Working when signal.Kind == Kind.TurnEnded => "Response received",
+                AgentActivityStatus.Failed => Loc.Get("Custom_StartFailed"),
+                AgentActivityStatus.Working when signal.Kind == Kind.TurnEnded => Loc.Get("Custom_Received"),
                 _ => string.Empty
             };
             items.Add(new AgentActivityItem($"codex-remote:{t.Host}:{t.Id}", ProviderId.Codex,
-                t.Title, step, status, at, at, ThreadId: t.Id) { RemoteProject = t.Project });
+                t.Title.Length > 0 ? t.Title : Loc.Get("Custom_Untitled"), step, status, at, at, ThreadId: t.Id) { RemoteProject = t.Project });
         }
         return items.OrderByDescending(x => x.IsLive).ThenByDescending(x => x.UpdatedAt).Take(20).ToArray();
     }
@@ -142,7 +143,7 @@ internal sealed class CodexRemoteActivityReader
             label = ShortText(label ?? cwd[(cwd.LastIndexOf('/') + 1)..], 48);
             var title = ShortText(rows.GetString(2), 100);
             result.Add(new RemoteThread(host, id, label.Length > 0 ? label : "Codex",
-                title.Length > 0 ? title : "Untitled session"));
+                title));
         }
         return result;
     }

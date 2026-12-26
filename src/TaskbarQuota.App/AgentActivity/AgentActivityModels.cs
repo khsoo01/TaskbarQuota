@@ -48,7 +48,8 @@ public sealed record AgentActivityItem(
         AgentActivityStatus.Idle => 1,
         _ => 0,
     };
-    public string StatusText => Status switch
+    public string StatusText => StatusLabel(Status);
+    internal static string StatusLabel(AgentActivityStatus status) => status switch
     {
         AgentActivityStatus.Working => Loc.Get("Activity_Working"),
         AgentActivityStatus.Waiting => Loc.Get("Activity_Waiting"),
@@ -80,10 +81,11 @@ public sealed record AgentActivityItem(
         if (elapsed < TimeSpan.FromMinutes(1))
             return Loc.Get("Common_JustNow");
         if (elapsed < TimeSpan.FromHours(1))
-            return $"{(int)elapsed.TotalMinutes}m";
+            return Loc.Format("Custom_Minutes", (int)elapsed.TotalMinutes);
         if (elapsed < TimeSpan.FromDays(1))
-            return elapsed.Minutes == 0 ? $"{(int)elapsed.TotalHours}h" : $"{(int)elapsed.TotalHours}h {elapsed.Minutes}m";
-        return $"{(int)elapsed.TotalDays}d";
+            return elapsed.Minutes == 0 ? Loc.Format("Custom_Hours", (int)elapsed.TotalHours)
+                : Loc.Format("Custom_HoursMinutes", (int)elapsed.TotalHours, elapsed.Minutes);
+        return Loc.Format("Custom_Days", (int)elapsed.TotalDays);
     }
 }
 

@@ -374,7 +374,9 @@ public static class LocalizationService
 
             try
             {
-                return ParseResw(stream);
+                var catalog = ParseResw(stream);
+                CustomStrings.AddTo(catalog, localeCode);
+                return catalog;
             }
             catch (Exception ex)
             {

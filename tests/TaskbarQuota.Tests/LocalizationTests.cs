@@ -34,6 +34,23 @@ public sealed class LocalizationTests : IDisposable
     }
 
     [Fact]
+    public void Custom_widget_labels_follow_language_changes_without_translating_session_names()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var item = new AgentActivityItem("test", ProviderId.Claude, "Build tests", "",
+            AgentActivityStatus.Working, now, now) { RemoteProject = "project" };
+        LocalizationService.SetLanguageForTesting("ko-KR");
+        Assert.Equal("원격 · Build tests", Controls.AgentActivitySummary.ActivityTitle(item));
+        Assert.Equal("위젯을 왼쪽에 고정", Loc.Get("Custom_Lock"));
+        Assert.Equal("주 화면에 사용량 · 보조 화면에 작업", Loc.Get("Custom_QuotaPrimary"));
+        Assert.Equal("작업 중 2개", Loc.Format("Custom_Count", 2, item.StatusText));
+        Assert.Equal("1시간 5분", AgentActivityItem.FormatElapsed(TimeSpan.FromMinutes(65)));
+        LocalizationService.SetLanguageForTesting("en-US");
+        Assert.Equal("Remote · Build tests", Controls.AgentActivitySummary.ActivityTitle(item));
+        Assert.Equal("1h 5m", AgentActivityItem.FormatElapsed(TimeSpan.FromMinutes(65)));
+    }
+
+    [Fact]
     public void Catalog_contains_all_87_supported_languages_and_excludes_hebrew()
     {
         Assert.Equal(87, SupportedLanguages.All.Count);

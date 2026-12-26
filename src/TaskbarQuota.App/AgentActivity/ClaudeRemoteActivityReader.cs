@@ -11,6 +11,7 @@ using global::Interop.UIAutomationClient;
 using TaskbarQuota.ActiveApp;
 using TaskbarQuota.Interop;
 using TaskbarQuota.Usage;
+using TaskbarQuota.Localization;
 
 namespace TaskbarQuota.AgentActivity;
 
@@ -23,8 +24,17 @@ internal sealed class ClaudeRemoteActivityReader
 {
     private static readonly TimeSpan Refresh = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan Expiry = TimeSpan.FromSeconds(15);
-    private static volatile string _status = "Open the Code sidebar in Claude Desktop.";
-    internal static string Status => _status;
+    private static volatile Func<string> _status = static () => Loc.Get("Custom_OpenCode");
+    internal static string Status => _status();
+
+    // Retain only counts, never titles. Resolve the language when settings reads them.
+    private static Func<string> Summary(AgentActivityItem[] items)
+    {
+        if (items.Length == 0) return static () => Loc.Get("Custom_Empty");
+        var counts = items.GroupBy(i => i.Status).Select(g => (g.Key, Count: g.Count())).ToArray();
+        return () => string.Join(" · ", counts.Select(g => Loc.Format("Custom_Count",
+            g.Count, AgentActivityItem.StatusLabel(g.Key).ToLowerInvariant())));
+    }
 
     private static readonly Regex Label = new(
         @"\A(?<title>.+)\s+Remote Control\s*[·•]\s*(?<state>연결됨|연결됨 상태|온라인|오프라인|연결 끊김|연결 해제됨|연결 중|유휴|검토 준비 완료|입력 필요|작업 중|실행 중|입력 대기 중|승인 대기 중|Connected|Online|Offline|Disconnected|Connecting|Working|Running|Waiting for input|Needs input|Ready for review|Waiting for approval|Permission required|Idle)\z",
@@ -49,7 +59,7 @@ internal sealed class ClaudeRemoteActivityReader
             _items = [];
             _discardPending = _pending != null;
             _nextPoll = default;
-            _status = "Open the Code sidebar in Claude Desktop.";
+            _status = static () => Loc.Get("Custom_OpenCode");
             return [];
         }
 
@@ -67,21 +77,18 @@ internal sealed class ClaudeRemoteActivityReader
             {
                 _ = ready.Exception;
                 _items = [];
-                _status = "Cannot read the Claude Code sidebar.";
+                _status = static () => Loc.Get("Custom_Unreadable");
             }
             else
             {
                 _items = ToItems(ready.Result, now, _items, sessions);
-                _status = _items.Length == 0
-                    ? "No recent activity. Keep Code grouped by Status."
-                    : string.Join(" · ", _items.GroupBy(i => i.StatusText)
-                        .Select(g => $"{g.Count()} {g.Key.ToLowerInvariant()}"));
+                _status = Summary(_items);
             }
         }
         else if (_pending != null && now - _requestedAt > Expiry)
         {
             _items = [];
-            _status = "Waiting for Claude Desktop.";
+            _status = static () => Loc.Get("Custom_Waiting");
         }
         if (_pending == null && now >= _nextPoll)
         {
@@ -170,8 +177,8 @@ internal sealed class ClaudeRemoteActivityReader
             var step = status switch
             {
                 AgentActivityStatus.Waiting when state is "승인 대기 중" or "waiting for approval" or "permission required"
-                    => "Approval needed",
-                AgentActivityStatus.Waiting => "Input needed",
+                    => Loc.Get("Custom_Approval"),
+                AgentActivityStatus.Waiting => Loc.Get("Custom_Input"),
                 _ => string.Empty
             };
             result.Add(new AgentActivityItem(id, ProviderId.Claude, name, step, status,
