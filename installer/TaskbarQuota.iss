@@ -2,10 +2,10 @@
 ; CI: pass absolute /DPublishDir (Inno resolves relative paths from this script's folder).
 
 #ifndef MyAppName
-  #define MyAppName "TaskbarQuota"
+  #define MyAppName "TaskbarQuota Custom"
 #endif
 #ifndef MyAppExeName
-  #define MyAppExeName "TaskbarQuota.exe"
+  #define MyAppExeName "TaskbarQuotaCustom.exe"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\src\TaskbarQuota.App\bin\x64\Release\net10.0-windows10.0.19041.0\win-x64\publish"
@@ -29,15 +29,15 @@
 #endif
 
 [Setup]
-AppId={{A7C4E2B1-9F3D-4A8E-B5C6-1D2E3F4A5B6C}
+AppId={{25687BCF-6821-445F-B384-87A27ACC693B}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppPublisher=Zied Kallel
-AppPublisherURL=https://github.com/zioder/TaskbarQuota
-AppSupportURL=https://github.com/zioder/TaskbarQuota/issues
-AppUpdatesURL=https://github.com/zioder/TaskbarQuota/releases
-DefaultDirName={autopf}\TaskbarQuota
-DefaultGroupName=TaskbarQuota
+AppPublisher=TaskbarQuota Custom contributors
+AppPublisherURL=https://github.com/khsoo01/TaskbarQuota
+AppSupportURL=https://github.com/khsoo01/TaskbarQuota/issues
+AppUpdatesURL=https://github.com/khsoo01/TaskbarQuota/releases
+DefaultDirName={autopf}\TaskbarQuota Custom
+DefaultGroupName=TaskbarQuota Custom
 DisableProgramGroupPage=yes
 OutputDir={#OutputDir}
 OutputBaseFilename=TaskbarQuotaSetup-{#MyAppVersion}-{#TargetArch}
@@ -59,10 +59,6 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-
-[Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "TaskbarQuota"; ValueType: none; Flags: dontcreatekey uninsdeletevalue
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "WinCheck"; ValueType: none; Flags: dontcreatekey uninsdeletevalue
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

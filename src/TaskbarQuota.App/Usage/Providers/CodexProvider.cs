@@ -150,14 +150,6 @@ namespace TaskbarQuota.Usage.Providers
                     primary = WithLabel(primary, "Weekly");
             }
 
-            // Codex leaves used_percent at 0 until the agent is actually used, while still advertising a
-            // far-future reset_at (often ~full period remaining, e.g. "29d 23h" on Free). That countdown is
-            // a phantom until quota is consumed — including after a real reset, which also returns 0% until
-            // the next use. Clear the subtitle for UI; keep ResetAt for replenishment math.
-            primary = ClearUnusedReset(primary);
-            if (secondary != null) secondary = ClearUnusedReset(secondary);
-            if (codeReview != null) codeReview = ClearUnusedReset(codeReview);
-
             var usage = new UsageSnapshot(primary) { HasPrimaryWindow = hasPrimary };
             if (secondary != null) usage.Secondary = secondary;
             if (codeReview != null) usage.ModelSpecific = codeReview;
@@ -310,9 +302,9 @@ namespace TaskbarQuota.Usage.Providers
                     continue;
 
                 if (rl.TryGetProperty("primary_window", out var primary) && primary.ValueKind == JsonValueKind.Object)
-                    usage.ExtraRateWindows.Add(new NamedRateWindow($"{shortName}-session", $"{shortName} Session", ClearUnusedReset(ParseWindow(primary))));
+                    usage.ExtraRateWindows.Add(new NamedRateWindow($"{shortName}-session", $"{shortName} Session", ParseWindow(primary)));
                 if (rl.TryGetProperty("secondary_window", out var secondary) && secondary.ValueKind == JsonValueKind.Object)
-                    usage.ExtraRateWindows.Add(new NamedRateWindow($"{shortName}-weekly", $"{shortName} Weekly", ClearUnusedReset(ParseWindow(secondary))));
+                    usage.ExtraRateWindows.Add(new NamedRateWindow($"{shortName}-weekly", $"{shortName} Weekly", ParseWindow(secondary)));
             }
         }
 
@@ -350,15 +342,6 @@ namespace TaskbarQuota.Usage.Providers
                 IsIncluded = window.IsIncluded,
             };
 
-        // Hide the reset subtitle at 0%. Codex does not populate used_percent until the agent is used, so
-        // 0% means "not started" (or "reset and idle"), not "N days remaining".
-        private static RateWindow ClearUnusedReset(RateWindow window)
-            => window.UsedPercent > 0
-                ? window
-                : new RateWindow(window.UsedPercent, window.WindowMinutes, window.ResetAt, resetDescription: null, window.Label)
-                {
-                    IsIncluded = window.IsIncluded,
-                };
 
         // Free ChatGPT/Codex plans expose a ~30-day primary window (limit_window_seconds ≈ 2592000).
         // Threshold below true calendar-month length so a 20+ day lone window is still labeled Monthly.

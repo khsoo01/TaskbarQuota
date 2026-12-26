@@ -51,6 +51,8 @@ public enum TaskbarPlacementMode
     AllDisplays = 0,
     SelectedDisplay = 1,
     Adaptive = 2,
+    QuotaPrimary = 3,
+    TasksPrimary = 4,
 }
 
 public readonly record struct WidgetRowOption(string Id, string Label);
@@ -184,6 +186,41 @@ public static class WidgetSettingsService
     public static bool ShowAgentActivityInWidget { get; private set; } = LoadShowAgentActivityInWidget();
     /// <summary>Whether local agent processes and transcript stores are inspected for activity visualization.</summary>
     public static bool EnableAgentActivityMonitoring { get; private set; } = LoadEnableAgentActivityMonitoring();
+    private static string LockTaskbarLeftPath => Path.Combine(AppStorage.AppDataDirectory, "lock-taskbar-left.txt");
+    public static bool LockTaskbarLeft { get; private set; } = LoadLockTaskbarLeft();
+
+    internal static bool LoadLockTaskbarLeft()
+    {
+        try { return !File.Exists(LockTaskbarLeftPath) || File.ReadAllText(LockTaskbarLeftPath).Trim() != "0"; }
+        catch (IOException) { return true; }
+        catch (UnauthorizedAccessException) { return true; }
+    }
+
+    public static void ApplyLockTaskbarLeft(bool enabled)
+    {
+        if (LockTaskbarLeft == enabled) return;
+        LockTaskbarLeft = enabled;
+        Save(LockTaskbarLeftPath, enabled ? 1 : 0);
+        Changed?.Invoke(null, EventArgs.Empty);
+    }
+
+    private static string ClaudeRemotePath => Path.Combine(AppStorage.AppDataDirectory, "show-claude-remote.txt");
+    public static bool ShowClaudeRemoteSessions { get; private set; } = LoadClaudeRemote();
+
+    private static bool LoadClaudeRemote()
+    {
+        try { return !File.Exists(ClaudeRemotePath) || File.ReadAllText(ClaudeRemotePath).Trim() != "0"; }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    public static void ApplyClaudeRemote(bool enabled)
+    {
+        if (ShowClaudeRemoteSessions == enabled) return;
+        ShowClaudeRemoteSessions = enabled;
+        Save(ClaudeRemotePath, enabled ? 1 : 0);
+        Changed?.Invoke(null, EventArgs.Empty);
+    }
     public static event EventHandler? Changed;
     public static event EventHandler? DashboardCompositionChanged;
     public static event EventHandler? PercentageModeChanged;
@@ -1022,7 +1059,7 @@ public static class WidgetSettingsService
         try
         {
             if (!File.Exists(TaskbarPlacementModePath))
-                return TaskbarPlacementMode.AllDisplays;
+                return TaskbarPlacementMode.QuotaPrimary;
 
             string raw = File.ReadAllText(TaskbarPlacementModePath);
             return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)

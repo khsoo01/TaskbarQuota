@@ -210,9 +210,8 @@ public class CodexProviderTests
     }
 
     [Fact]
-    public void BuildResult_UnusedWindow_ClearsResetCountdown()
+    public void BuildResult_UnusedWindow_KeepsResetCountdown()
     {
-        // Unused Free windows still report a full-period reset_at (~29d 23h). Hide it until used.
         var resetAt = DateTimeOffset.UtcNow.AddDays(29).AddHours(23).ToUnixTimeSeconds();
         var json = $$"""
             {
@@ -232,8 +231,25 @@ public class CodexProviderTests
 
         Assert.Equal("Monthly", result.Usage.Primary.Label);
         Assert.Equal(0, result.Usage.Primary.UsedPercent);
-        Assert.Null(result.Usage.Primary.ResetDescription);
+        Assert.StartsWith("29d", result.Usage.Primary.ResetDescription);
         Assert.NotNull(result.Usage.Primary.ResetAt);
+    }
+
+    [Fact]
+    public void BuildResult_FullWeeklyUsesServerResetOnlyWhenProvided()
+    {
+        var resetAt = DateTimeOffset.UtcNow.AddDays(6).AddHours(12).AddMinutes(30).ToUnixTimeSeconds();
+        using var doc = JsonDocument.Parse($$"""
+            {
+              "rate_limit": {
+                "primary_window": { "used_percent": 0, "limit_window_seconds": 18000 },
+                "secondary_window": { "used_percent": 0, "limit_window_seconds": 604800, "reset_at": {{resetAt}} }
+              }
+            }
+            """);
+        var usage = CodexProvider.BuildResult(doc.RootElement).Usage;
+        Assert.Null(usage.Primary.ResetDescription);
+        Assert.Equal("6d 12h", usage.Secondary!.ResetDescription);
     }
 
     [Fact]
@@ -263,7 +279,7 @@ public class CodexProviderTests
     }
 
     [Fact]
-    public void BuildResult_UnusedExtraWindow_ClearsResetCountdown()
+    public void BuildResult_UnusedExtraWindow_KeepsResetCountdown()
     {
         var resetAt = DateTimeOffset.UtcNow.AddDays(6).ToUnixTimeSeconds();
         var json = $$"""
@@ -306,8 +322,8 @@ public class CodexProviderTests
 
         var session = Assert.Single(result.Usage.ExtraRateWindows, w => w.Title == "Spark Session");
         var weekly = Assert.Single(result.Usage.ExtraRateWindows, w => w.Title == "Spark Weekly");
-        Assert.Null(session.Window.ResetDescription);
-        Assert.Null(weekly.Window.ResetDescription);
+        Assert.NotNull(session.Window.ResetDescription);
+        Assert.NotNull(weekly.Window.ResetDescription);
         Assert.NotNull(session.Window.ResetAt);
         Assert.NotNull(weekly.Window.ResetAt);
     }

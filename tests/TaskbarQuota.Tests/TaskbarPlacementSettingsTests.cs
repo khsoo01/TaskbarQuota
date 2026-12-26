@@ -1,10 +1,64 @@
 using TaskbarQuota.Usage;
+using TaskbarQuota.Taskbar;
 
 namespace TaskbarQuota.Tests;
 
 [Collection(WidgetRowSettingsCollection.Name)]
 public class TaskbarPlacementSettingsTests
 {
+    [Fact]
+    public void LeftLockStartsEnabledAndCanBeTurnedOffWithoutDeletingManualPositions()
+    {
+        bool previous = WidgetSettingsService.LockTaskbarLeft;
+        var temp = Directory.CreateTempSubdirectory("taskbarquota-lock-");
+        using var storage = AppStorage.OverrideAppDataDirectoryForTesting(temp.FullName);
+        try
+        {
+            var saved = Path.Combine(temp.FullName, "taskbar-widget-position.txt");
+            File.WriteAllText(saved, "353");
+            Assert.True(WidgetSettingsService.LoadLockTaskbarLeft());
+            WidgetSettingsService.ApplyLockTaskbarLeft(true);
+            WidgetSettingsService.ApplyLockTaskbarLeft(false);
+            Assert.False(WidgetSettingsService.LoadLockTaskbarLeft());
+            WidgetSettingsService.ApplyLockTaskbarLeft(true);
+            Assert.True(WidgetSettingsService.LoadLockTaskbarLeft());
+            Assert.Equal("353", File.ReadAllText(saved));
+        }
+        finally
+        {
+            WidgetSettingsService.ApplyLockTaskbarLeft(previous);
+            temp.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 1.0)]
+    [InlineData(150, 1.25)]
+    [InlineData(212, 1.5)]
+    public void LeftLockAnchorsActivityAndQuotaEvenWhenWidthsChange(int anchor, double scale)
+    {
+        var gaps = TaskbarWidgetPlacement.LeftLane([(0, 720), (1220, 1840)], anchor, 960, scale, true);
+        Assert.Single(gaps);
+        foreach (var width in new[] {0, 94, 204, 284})
+        {
+            var pair = TaskbarWidgetPlacement.PlaceActivityBesideQuota(anchor, width, int.MinValue,
+                scale, TaskbarWidgetOrder.QuotaFirst, gaps);
+            Assert.Equal(anchor, pair?.QuotaX);
+            if (width == 0) Assert.Equal(anchor, pair?.ActivityX);
+        }
+    }
+
+    [Fact]
+    public void LeftLockSkipsButtonPaddingAndNeverJumpsAcrossTheCenteredDock()
+    {
+        var gaps = TaskbarWidgetPlacement.LeftLane([(0, 8), (164, 292), (1248, 1880)], 0, 950, 1, true);
+        Assert.Equal((164, 292), Assert.Single(gaps));
+        Assert.Null(TaskBarWidget.PlaceInFittingGap(164, gaps, 160));
+        Assert.Empty(TaskbarWidgetPlacement.LeftLane([(0, 32), (1150, 1860)], 0, 950, 1, true));
+        Assert.Equal((1100, 1880), Assert.Single(
+            TaskbarWidgetPlacement.LeftLane([(1100, 1880)], 0, 950, 1, false)));
+    }
+
     [Fact]
     public void Placement_and_adaptive_assignments_round_trip()
     {
@@ -24,7 +78,10 @@ public class TaskbarPlacementSettingsTests
         {
             using var storageOverride = AppStorage.OverrideAppDataDirectoryForTesting(directory);
             WidgetSettingsService.ReloadTaskbarPlacementForTesting();
-            Assert.Equal(TaskbarPlacementMode.AllDisplays, WidgetSettingsService.CurrentTaskbarPlacement);
+            Assert.Equal(TaskbarPlacementMode.QuotaPrimary, WidgetSettingsService.CurrentTaskbarPlacement);
+            WidgetSettingsService.ApplyTaskbarPlacement(TaskbarPlacementMode.TasksPrimary);
+            WidgetSettingsService.ReloadTaskbarPlacementForTesting();
+            Assert.Equal(TaskbarPlacementMode.TasksPrimary, WidgetSettingsService.CurrentTaskbarPlacement);
 
             WidgetSettingsService.ApplyTaskbarPlacement(TaskbarPlacementMode.SelectedDisplay, "DISPLAY2");
             Assert.True(WidgetSettingsService.SetAdaptiveProviderDisplay(ProviderId.Codex, "DISPLAY1"));

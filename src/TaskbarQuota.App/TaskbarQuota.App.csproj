@@ -31,15 +31,18 @@
     <PublishSingleFile>false</PublishSingleFile>
     <PublishProfile Condition="Exists('Properties\PublishProfiles\win-$(Platform).pubxml')">win-$(Platform).pubxml</PublishProfile>
 
-    <Product>TaskbarQuota</Product>
-    <AssemblyName>TaskbarQuota</AssemblyName>
+    <Product>TaskbarQuota Custom</Product>
+    <AssemblyTitle>TaskbarQuota Custom</AssemblyTitle>
+    <AssemblyName>TaskbarQuotaCustom</AssemblyName>
+    <CustomRepository Condition="'$(CustomRepository)' == ''">khsoo01/TaskbarQuota</CustomRepository>
     <ApplicationIcon>Assets\TaskBarQuota.ico</ApplicationIcon>
-    <Version>1.4.3</Version>
-    <AssemblyVersion>1.4.3.0</AssemblyVersion>
-    <FileVersion>1.4.3.0</FileVersion>
+    <Version>1.4.3.1</Version>
+    <AssemblyVersion>1.4.3.1</AssemblyVersion>
+    <FileVersion>1.4.3.1</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>
+    <AssemblyMetadata Include="CustomRepository" Value="$(CustomRepository)" />
     <Content Include="Assets\TaskBarQuota.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

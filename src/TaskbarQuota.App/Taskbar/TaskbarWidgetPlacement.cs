@@ -25,12 +25,34 @@ internal readonly record struct AdaptiveWidgetPairPlacement(
 
 internal static class TaskbarWidgetPlacement
 {
+    // Select the lane independently of the current content widths. A growing task
+    // or another pinned provider must not push the whole pair across the Start menu.
+    internal static List<(int start, int end)> LeftLane(
+        IReadOnlyList<(int start, int end)> sortedGaps, int anchor, int midpoint, double scale, bool centered)
+    {
+        int minLane = (int)Math.Ceiling(48 * scale);
+        foreach (var (left, right) in sortedGaps)
+        {
+            int start = Math.Max(left, anchor);
+            if (centered && start >= midpoint) break;
+            if (right - start >= minLane)
+                return [(start, right)];
+        }
+        return [];
+    }
+
     internal static AdaptiveWidgetPairPlacement? PlaceActivityBesideQuota(
         int quotaX, int quotaWidth, int manualActivityX, double scale, TaskbarWidgetOrder order,
         IReadOnlyList<(int start, int end)> gaps)
     {
         int minimumActivityWidth = (int)Math.Ceiling(Controls.AgentActivitySummary.MinimumLogicalWidth * scale);
         int maximumActivityWidth = (int)Math.Ceiling(Controls.AgentActivitySummary.DesiredLogicalWidth * scale);
+        if (quotaWidth == 0)
+        {
+            var alone = PlaceAdaptive(manualActivityX == int.MinValue ? quotaX : manualActivityX,
+                minimumActivityWidth, minimumActivityWidth, maximumActivityWidth, false, gaps);
+            return alone is { } task ? new(task.X, task.X, task.Width, task.Width) : null;
+        }
         int separation = (int)Math.Ceiling(TaskBarWidget.ActivitySummaryMarginLogicalPx * scale);
         if (manualActivityX != int.MinValue
             && TaskBarWidget.PlaceInFittingGap(quotaX, gaps, quotaWidth) is { } detachedQuotaX)

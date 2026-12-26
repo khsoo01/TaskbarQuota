@@ -1,163 +1,35 @@
-<p align="center">
-  <img width="128" height="128" alt="TaskbarQuota" src="src/taskbarquota.png" />
-</p>
+# TaskbarQuota Custom
 
-<h1 align="center">TaskbarQuota</h1>
+An unofficial Windows x64 fork of [TaskbarQuota](https://github.com/zioder/TaskbarQuota) by Zied Kallel. Based on [1.4.3](https://github.com/zioder/TaskbarQuota/tree/29f4e1d19e2fe183fa6bcfbd5c790e102a48f46f). The custom branch tracks its own releases.
 
-<p align="center">
-  Live AI usage, cost, and agent activity in the Windows taskbar.
-</p>
+[한국어 설정 안내](docs/Remote-ko.md) · [Download](https://github.com/khsoo01/TaskbarQuota/releases/latest) · [Upstream README](README.upstream.md)
 
-<p align="center">
-  <a href="https://apps.microsoft.com/detail/9n3kl49vfpvn?hl=en-US&amp;gl=US&amp;mode=direct">
-    <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get TaskbarQuota from Microsoft Store" />
-  </a>
-  <a href="https://github.com/zioder/TaskbarQuota/releases/latest">
-    <img src="https://img.shields.io/badge/Download%20from-GitHub-24292f?logo=github&amp;logoColor=white&amp;labelColor=57606a" height="32" alt="Download from GitHub Releases" />
-  </a>
-  <a href="https://github.com/zioder/TaskbarQuota/stargazers">
-    <img src="https://img.shields.io/github/stars/zioder/TaskbarQuota?style=for-the-badge&amp;logo=github&amp;label=Stars&amp;color=eab308&amp;labelColor=24292f" height="32" alt="GitHub Stars" />
-  </a>
-</p>
+## What changed
 
-https://github.com/user-attachments/assets/c339b79f-f3c6-4344-a6e6-bd6d60f75da2
-
-TaskbarQuota is a native Windows app for people who use several AI coding tools. It detects the provider in your focused app or terminal, then keeps the relevant quota visible beside the system tray. Open the dashboard for usage history, model-level costs, and a live view of local coding agents.
-
-Everything runs on your PC. TaskbarQuota has no account system, cloud backend, or telemetry.
+- Separate quota and activity widgets across two monitors. Lock them to the left edge or restore drag positioning.
+- Show Codex remote sessions, Claude Remote Control and Claude Desktop SSH sessions alongside local jobs. Remote rows show the session title and elapsed time.
+- Prioritize Waiting, Working, Failed, Completed and Idle in that order. Use arrows or the mouse wheel to browse tasks.
+- Keep Codex reset countdowns at 100% remaining when a reset timestamp is available.
+- Retry temporary Claude login refresh failures and avoid focusing a hidden activity panel on updates.
 
 ## Install
 
-TaskbarQuota supports Windows 10 version 2004 (build 19041) and newer. Windows 11 is recommended.
+Download the unsigned x64 installer or extract the entire portable ZIP and run `TaskbarQuotaCustom.exe`. SHA-256 checksums accompany release assets. Quit any other TaskbarQuota instance before launching. The unpackaged versions can share settings and credentials under `%LOCALAPPDATA%\TaskbarQuota`. Back up your settings before switching versions.
 
-- Install the signed build from the [Microsoft Store](https://apps.microsoft.com/detail/9n3kl49vfpvn?hl=en-US&gl=US&mode=direct), or via `winget`:
-  ```powershell
-  winget install 9N3KL49VFPVN
-  ```
-- Or download the latest `x64` or `arm64` installer from [GitHub Releases](https://github.com/zioder/TaskbarQuota/releases/latest).
+Under **Settings → Taskbar screens**, choose which display shows quota. With only one taskbar, both widgets appear there. For Claude, enable **Claude Remote Control** and keep the Claude Desktop Code sidebar grouped by status with the groups expanded.
 
-GitHub installers are currently unsigned, so Windows SmartScreen may ask for confirmation. Choose **More info**, then **Run anyway**.
+## Data and limitations
 
-## What it does
+The inherited usage providers may access local credentials and browser cookies and make network requests to their services. Remote tracking reads Codex desktop logs and databases, Claude session metadata and the Claude Desktop sidebar on this PC. It does not initiate an SSH connection. The widget may display private titles or prompt excerpts on screen. Do not share logs, local data directories or screenshots without reviewing them.
 
-### Usage in the taskbar
+Session state is inferred and can lag if client data is stale. Identical SSH titles on the same host can be ambiguous. The update checker contacts this fork's GitHub Releases. Upstream documentation about the Microsoft Store, packages or update channels applies to the original project.
 
-TaskbarQuota places a compact, draggable widget next to the notification area. It shows quota windows, percentages, reset times, credits, or balances depending on the provider.
+## Build and maintain
 
-The widget can:
+Use Windows x64, PowerShell 7.4+ and the .NET 10 SDK. Run `./tools/Publish-Custom.ps1` from the checkout. The script tests, publishes, waits for a running widget to quit and updates a sibling `TaskbarQuota-Custom` folder and ZIP. It also uses a `work` folder two levels above the checkout for staging.
 
-- follow the active tool automatically;
-- keep providers pinned as taskbar space allows;
-- appear on each taskbar in a multi-monitor setup;
-- run as a floating always-on-top window instead;
-- show bars, percentages, or both, as used or remaining.
-
-Click the widget for a quick flyout. Open the main window to see every provider and change settings.
-
-In **Settings > Taskbar display order**, drag widget-enabled providers into their preferred left-to-right order, or use **Move up** and **Move down**. The order is saved across restarts and stays fixed when you switch apps. Pinned providers retain priority when space is limited.
-
-### Automatic tool detection
-
-When an AI desktop app is focused, TaskbarQuota matches its process to a provider. When a terminal is focused, it looks for a running CLI agent such as Codex, Claude Code, OpenCode, Cline, Kimi, Grok, or GitHub Copilot.
-
-Switching between an editor and a terminal updates the widget automatically. TaskbarQuota also follows provider changes inside supported hosts such as OpenCode, Cline, Synara, and T3 Code.
-
-### Agent activity
-
-A separate activity widget shows what local coding agents are doing. Sessions can appear as working, waiting, idle, completed, or failed, and the flyout lets you jump between active sessions.
-
-Activity is read from local processes and session data for Codex, Claude, OpenCode, Cline, Kimi, Grok, Antigravity, GitHub Copilot, and ZCode. Completed items expire automatically. You can hide the activity widget or disable monitoring completely.
-
-### Cost and usage history
-
-The Cost page combines locally available usage across providers. It includes:
-
-- spend and token totals for today, the last 7 days, and the last 30 days;
-- daily history and provider comparisons;
-- per-model token and cost breakdowns;
-- reported costs when available, with estimates from bundled pricing data otherwise;
-- shareable summary cards.
-
-Cost coverage depends on the data exposed by each provider. Codex, Claude, Grok, OpenCode, Cline, and Z.ai are read from local logs or databases. Cursor token history and reported API-rate cost come from its authenticated account usage events. Antigravity token history comes from the recorded counters in its local conversation databases; its dollar cost remains an API-rate estimate because Antigravity does not record billed cost. TaskbarQuota leaves unknown models unpriced instead of inventing a cost.
-
-### Dashboard and notifications
-
-The dashboard shows all enabled providers, their current plan, quota windows, reset times, balances, and recent history. TaskbarQuota can start with Windows and notify you when quota thresholds are crossed or Codex reset credits are close to expiring.
-
-Quota replenishment notifications are enabled by default and remain independent from the optional Warning and Critical threshold alerts. They notify when a live percentage-based window gains at least **10 percentage points** of available quota, including partial replenishments and readings that reach 99% after a reset has already been used. Primary, Secondary, Model, Monthly, and named extra windows are tracked separately, and multiple replenished windows from the same provider are grouped into one notification.
-
-The first live reading after launch or after re-enabling the option establishes a baseline without notifying. A separate, disabled-by-default **Changes since last session** option can compare the first live reading after startup with TaskbarQuota's last confirmed live observation. This can report a replenishment that happened while the app or PC was off, but only after TaskbarQuota starts and refreshes that provider.
-
-Cross-session comparison requires the same provider and account identity, stable window metadata, and an observation no more than 35 days old. Missing or changing identity, stale state, cached or restored snapshots, failures, and changed window definitions establish a new baseline silently. The Consumed/Remaining display preference does not affect detection.
-
-Notifications use the coordinator's existing provider refreshes. They work with the dashboard closed and the widget hidden while TaskbarQuota is running and receiving live observations for that provider. The feature adds no polling, timer, network request, telemetry, or remote notification service.
-
-## Supported providers
-
-| Provider | Usage shown | Automatic credential source |
-| --- | --- | --- |
-| Codex | Session and weekly windows, credits | Codex OAuth session |
-| GitHub Copilot | Chat and completion quotas | Environment, saved token, or GitHub CLI |
-| Claude | Session, weekly, and model windows | Claude OAuth session |
-| Antigravity | Quota from `agy usage --json` | [Antigravity CLI](#antigravity-quota-setup) |
-| Cursor | Plan usage and limits | Local app data or browser session |
-| OpenCode Zen | Spend and balance | Browser session or manual cookie |
-| OpenCode Go | Rolling, weekly, and monthly windows | Browser session or local data |
-| Cline Usage-Billing | Credit balance | Local Cline account session |
-| ClinePass | Session, weekly, and monthly windows | Local Cline account session |
-| Z.ai | Session, weekly, and MCP windows | ZCode config or API key |
-| Kimi | Session and weekly quota | Kimi Code OAuth or API key |
-| Grok | Credits and monthly window | Grok CLI session |
-| Devin | Daily and weekly quota, extra usage | Devin CLI or desktop session |
-
-TaskbarQuota reuses credentials already stored by supported tools when possible. If automatic detection fails, use **Fix** on the provider card to enter the required token or cookie manually.
-
-## Privacy
-
-- Usage requests go directly from your PC to the provider.
-- Agent activity and prompt-derived session titles stay on your PC.
-- TaskbarQuota does not collect telemetry or send data to a TaskbarQuota server.
-- Diagnostics are written only to `%TEMP%\taskbarquota.log`.
-- Automatic browser cookies are read in memory. Credentials entered manually are stored in plain JSON at `%LOCALAPPDATA%\TaskbarQuota\credentials.json`, so keep that file private.
-- Optional cross-session replenishment state is stored locally in `quota-replenishment-state.json`. It contains percentage-window metadata, timestamps, and a one-way identity hash, never the plaintext account identifier. Disabling either replenishment notifications or the cross-session option clears it.
-
-Disable **Monitoring** in the activity flyout to stop local process and session inspection and clear retained activity from memory.
-
-## OpenCode sign-in note
-
-Modern Chromium browsers protect cookies with App-Bound Encryption, so TaskbarQuota may not be able to read an OpenCode session from recent versions of Chrome, Edge, or Brave. Firefox-based browsers are supported, or you can paste a copied OpenCode request into the provider's **Fix** dialog. TaskbarQuota accepts either a full cURL command or its `Cookie` header.
-
-Cookie headers are session credentials. Do not paste them into issues or public chat.
-
-## Antigravity quota setup
-
-Install Antigravity CLI **1.5.22 or later** and sign in with `agy`. Use the same Google account as your desktop app or IDE. TaskbarQuota runs `agy usage --json` to refresh quota automatically. Local conversation history is available independently. Replenishment alerts require an account identifier, which the direct CLI output currently lacks.
-
-## Build from source
-
-Requirements:
-
-- Windows 10 build 19041 or newer
-- [.NET SDK 10](https://dotnet.microsoft.com/download)
-- Windows App SDK and WinUI 3 tooling
-
-```powershell
-# Build
-dotnet build src/TaskbarQuota.App/TaskbarQuota.App.csproj -c Debug -p:Platform=x64
-
-# Run
-dotnet run --project src/TaskbarQuota.App/TaskbarQuota.App.csproj
-
-# Test
-dotnet test tests/TaskbarQuota.Tests/TaskbarQuota.Tests.csproj
-```
-
-The app is a self-contained WinUI 3 build. It does not require a separate backend.
+Keep `main` in sync with upstream. Merge reviewed upstream changes into `custom`, resolve conflicts and run tests. Pushes to `custom` build and test the x64 packages. To release, update the four-part project version and matching assembly/file versions, then push a matching `vX.Y.Z.N` tag on the tested custom commit. The tag workflow publishes the installer, portable ZIP and checksums. When forking again, change the repository coordinates in the project and installer before distributing builds.
 
 ## License
 
-TaskbarQuota is available under the [MIT License](LICENSE).
-
-## Support
-
-If TaskbarQuota helps you stay ahead of rate limits, consider [starring the repository on GitHub](https://github.com/zioder/TaskbarQuota) — it helps other developers discover it. You can also [support its development](https://www.buymeacoffee.com/zioder).
+[MIT](LICENSE). Original copyright © 2026 Zied Kallel. This fork is maintained independently.

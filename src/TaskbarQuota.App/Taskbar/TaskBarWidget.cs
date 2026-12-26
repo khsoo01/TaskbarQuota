@@ -171,6 +171,11 @@ namespace TaskbarQuota.Taskbar
         // Runtime placement updates activityOffsetX on every adaptive pass. Only a coordinate loaded from
         // disk or committed by an Activity drag is user-owned and must survive later quota width changes.
         private bool hasManualActivityPosition;
+        private bool leftLocked = WidgetSettingsService.LockTaskbarLeft;
+        private bool quotaSpaceBlocked;
+        private (int X, int Width, bool Quota, bool Activity)? lastLockedPlacement;
+        private int ManualActivityX => !leftLocked && hasManualActivityPosition ? activityOffsetX : int.MinValue;
+        private TaskbarWidgetOrder LayoutOrder => leftLocked ? TaskbarWidgetOrder.QuotaFirst : widgetOrder;
         private int currentOffsetY = 0;
         // Last known Widgets/weather pill bounds in taskbar-client coords, captured during the resting
         // reposition so the synchronous drag path can avoid it without an async UIA read.
@@ -375,7 +380,7 @@ namespace TaskbarQuota.Taskbar
                 throw new InvalidOperationException("Could not inject the activity widget into the taskbar.");
             activityAppWindow.Hide();
             LoadWidgetOrder();
-            LoadActivityPosition();
+            if (!leftLocked) LoadActivityPosition();
         }
 
         private AgentActivitySummary CreateActivitySummary()
@@ -571,7 +576,7 @@ namespace TaskbarQuota.Taskbar
             // The cached flag is only our requested state. During Explorer/XAML-island startup the native
             // window can remain hidden even after an earlier Show request, so an equal cached value must not
             // suppress recovery when AppWindow reports a different actual state.
-            if (isVisible == visible && appWindow.IsVisible == visible)
+            if (isVisible == visible && appWindow.IsVisible == (visible && !quotaSpaceBlocked))
                 return;
 
             isVisible = visible;
@@ -583,6 +588,7 @@ namespace TaskbarQuota.Taskbar
             {
                 quotaHideInProgress = false;
                 QueuePositionUpdate(TaskbarChangeReason.None);
+                if (quotaSpaceBlocked) return;
                 if (hostContent is not null)
                     hostContent.Opacity = 0;
                 appWindow.Show(false);
@@ -692,8 +698,20 @@ namespace TaskbarQuota.Taskbar
             appWindow?.Destroy();
         }
 
+        public void RefreshLeftLock()
+        {
+            if (leftLocked == WidgetSettingsService.LockTaskbarLeft) return;
+            leftLocked = WidgetSettingsService.LockTaskbarLeft;
+            lastLockedPlacement = null;
+            if (!leftLocked) LoadActivityPosition();
+            measuredGaps = null;
+            pendingFreshObstacleScan = true;
+            UpdatePosition();
+        }
+
         public void UpdatePosition(bool resetManualPosition = false)
         {
+            if (resetManualPosition && leftLocked) return;
             if (resetManualPosition)
             {
                 SaveCustomPosition(-1);
@@ -1078,11 +1096,11 @@ namespace TaskbarQuota.Taskbar
                 int activityWidth = 0;
                 if (showActivity && activitySummary is not null)
                 {
-                    int quotaWidth = (int)Math.Ceiling((total == 0 ? DefaultWidgetHostWidth : total) * dpiScale);
+                    int quotaWidth = (int)Math.Ceiling(total * dpiScale);
                     if (availableLogicalWidth < AgentActivitySummary.MinimumLogicalWidth
                         || (measuredGaps is not null && TaskbarWidgetPlacement.PlaceActivityBesideQuota(
-                            measuredQuotaAnchor, quotaWidth, hasManualActivityPosition ? activityOffsetX : int.MinValue,
-                            dpiScale, widgetOrder, measuredGaps) is null))
+                            measuredQuotaAnchor, quotaWidth, ManualActivityX,
+                            dpiScale, LayoutOrder, measuredGaps) is null))
                         showActivity = false;
                     else
                     {
@@ -1171,8 +1189,7 @@ namespace TaskbarQuota.Taskbar
                 int compact = rest + tile.MeasureDesiredWidth(hideCodexResetCredits: true);
                 bool hide = TaskbarWidgetPlacement.ShouldHideCodexResetCredits(full, compact,
                     tile.HideCodexResetCredits, dpiScale, measuredQuotaAnchor,
-                    hasManualActivityPosition ? activityOffsetX : int.MinValue,
-                    showActivity, widgetOrder, measuredGaps);
+                    ManualActivityX, showActivity, LayoutOrder, measuredGaps);
                 if (hide != tile.HideCodexResetCredits)
                 {
                     Log.Debug($"[widget] Codex ResetCredits hidden={hide} full={full} compact={compact} budget={availableLogicalWidth} activity={showActivity}");
@@ -1232,7 +1249,7 @@ namespace TaskbarQuota.Taskbar
             {
                 int rowWidth = MeasureRow(slots, count, allowCompact: measuredGaps is not null);
                 if (TaskbarWidgetPlacement.CanFitQuotaRow(rowWidth, availableLogicalWidth, measuredQuotaAnchor,
-                    hasManualActivityPosition ? activityOffsetX : int.MinValue, dpiScale, showActivity, widgetOrder, measuredGaps))
+                    ManualActivityX, dpiScale, showActivity, LayoutOrder, measuredGaps))
                     break;
 
                 int worstAt = -1;
@@ -1251,7 +1268,13 @@ namespace TaskbarQuota.Taskbar
                 }
 
                 if (worstAt < 0)
-                    break;
+                {
+                    // On a locked taskbar keep as many pins as physically fit, in
+                    // their chosen order. Suppression never changes the saved pins.
+                    if (!leftLocked || measuredGaps is null || rowWidth <= availableLogicalWidth)
+                        break;
+                    worstAt = count - 1;
+                }
 
                 tileSuppressed[slots[worstAt]] = true;
                 Array.Copy(slots, worstAt + 1, slots, worstAt, count - worstAt - 1);
@@ -1305,6 +1328,11 @@ namespace TaskbarQuota.Taskbar
         /// </summary>
         private void AnimateTileMovement(int[] slots, int count, int[] widths)
         {
+            if (leftLocked)
+            {
+                lastTilePositions.Clear();
+                return;
+            }
             // Scratch dictionary owned by this widget and cleared per pass, then swapped with the previous
             // one below — the layout runs on every usage publish, so a fresh dictionary each time was the
             // single largest per-pass allocation here.
@@ -1649,7 +1677,8 @@ namespace TaskbarQuota.Taskbar
                 var trayNotifyRect = ToTaskbarClientRect(notificationScreenRect, taskbarScreenRect);
                 var barRect = ToTaskbarClientRect(barScreenRect, taskbarScreenRect);
 
-                int offsetX = LoadCustomPosition();
+                bool locked = leftLocked;
+                int offsetX = locked ? -1 : LoadCustomPosition();
                 // Taskbar alignment flipped (e.g. centered -> left): the old manual position now sits on the
                 // wrong side, so discard it and re-anchor to the new side's default lane (issue #10).
                 if (reason == TaskbarChangeReason.Alignment && offsetX != -1)
@@ -1693,7 +1722,11 @@ namespace TaskbarQuota.Taskbar
 
                 // Preferred X: the saved manual position, or the side-appropriate default anchor.
                 int preferredX;
-                if (!useDefault)
+                if (locked)
+                    preferredX = !IsRtlUI && hasNotificationArea
+                        ? ComputeFarLeftAnchor(taskbarRect, trayNotifyRect, wbRect, taskbarScreenRect, isCentered, isWidgetsEnabled)
+                        : leftBound;
+                else if (!useDefault)
                     preferredX = offsetX;
                 else if (IsRtlUI && hasNotificationArea)
                     preferredX = ComputeFarLeftAnchor(taskbarRect, trayNotifyRect, wbRect, taskbarScreenRect, isCentered, isWidgetsEnabled);
@@ -1713,28 +1746,65 @@ namespace TaskbarQuota.Taskbar
                 // Only ever rest inside a gap that FULLY fits the widget; if none does, don't move it into an
                 // overlap — keep the last valid spot (issue #17). First run with no fit hugs the tray.
                 var gaps = ComputeFreeGaps(leftBound, rightBound, obstacles);
+                if (locked)
+                {
+                    gaps = TaskbarWidgetPlacement.LeftLane(gaps, preferredX,
+                        (leftBound + rightBound) / 2, measuredScale, isCentered);
+                    if (gaps.Count != 0) preferredX = gaps[0].start;
+                }
                 // The widget is not one of its own obstacles, so the gap it sits in measures the full space
                 // it may occupy. That is the budget the tile-fit math trims against.
                 await RunOnWidgetDispatcherAsync(() =>
                 {
-                    if (!disposedValue && !IsUserRepositioning && measuredScale == dpiScale)
+                    if (!disposedValue && !IsUserRepositioning && measuredScale == dpiScale && locked == leftLocked)
+                    {
                         UpdateAvailableWidth(gaps, preferredX);
+                        if (locked)
+                        {
+                            var placement = (preferredX, gaps.Count == 0 ? 0 : gaps[0].end - preferredX,
+                                isVisible, isActivityVisible);
+                            if (placement != lastLockedPlacement)
+                            {
+                                Log.Debug($"[widget] left lock primary={isPrimaryTaskbar} x={preferredX} " +
+                                    $"space={placement.Item2} quota={isVisible} activity={isActivityVisible}");
+                                lastLockedPlacement = placement;
+                            }
+                        }
+                    }
                 }, cancellationToken);
-                if (disposedValue || IsUserRepositioning || measuredScale != dpiScale)
+                if (disposedValue || IsUserRepositioning || measuredScale != dpiScale || locked != leftLocked)
                     return;
 
                 // Solve the two native windows together. Using the activity window's previous rectangle as
                 // an obstacle made a wider quota tile chase stale bounds; the quota would jump first, then
                 // the activity solver could no longer find a lane and hid its window. Only the activity
                 // width is flexible, so the quota anchor and the user's chosen left/right order stay stable.
+                bool activityOnly = isActivityVisible && !isVisible;
                 var pairPlacement = isActivityVisible
-                    ? TaskbarWidgetPlacement.PlaceActivityBesideQuota(preferredX, WidgetHostWidth,
-                        hasManualActivityPosition ? activityOffsetX : int.MinValue, dpiScale, widgetOrder, gaps)
+                    ? TaskbarWidgetPlacement.PlaceActivityBesideQuota(preferredX, activityOnly ? 0 : WidgetHostWidth,
+                        ManualActivityX, dpiScale, LayoutOrder, gaps)
                     : null;
 
                 int? placed = pairPlacement is { } pair
                     ? pair.QuotaX
                     : PlaceInFittingGap(preferredX, gaps, WidgetHostWidth);
+                if (locked || quotaSpaceBlocked)
+                {
+                    bool blocked = locked && placed is null && !activityOnly;
+                    await RunOnWidgetDispatcherAsync(() =>
+                    {
+                        if (disposedValue || appWindow is null || locked != leftLocked || quotaSpaceBlocked == blocked) return;
+                        quotaSpaceBlocked = blocked;
+                        if (!isVisible) return;
+                        if (blocked) appWindow.Hide();
+                        else
+                        {
+                            appWindow.Show(false);
+                            AnimateHostOpacity(1);
+                        }
+                    }, cancellationToken);
+                    if (blocked || locked != leftLocked) return;
+                }
                 if (placed is not { } fitX)
                 {
                     if (currentOffsetX != int.MinValue)
@@ -1772,7 +1842,7 @@ namespace TaskbarQuota.Taskbar
                     return;
 
                 int activityX = pairPlacement is { } resolvedPair
-                    ? resolvedPair.ActivityX + (offsetX - resolvedPair.QuotaX)
+                    ? resolvedPair.ActivityX + (activityOnly ? 0 : offsetX - resolvedPair.QuotaX)
                     : int.MinValue;
                 int targetX = offsetX;
                 int targetY = offsetY;
@@ -1780,7 +1850,7 @@ namespace TaskbarQuota.Taskbar
                 int measuredActivityWidth = ActivityHostWidth;
                 await RunOnWidgetDispatcherAsync(() =>
                 {
-                    if (disposedValue || appWindow is null || IsUserRepositioning)
+                    if (disposedValue || appWindow is null || IsUserRepositioning || locked != leftLocked)
                         return;
 
                     // A DPI change or drag on the UI thread since the measurement wins over this pass's width.
@@ -1799,12 +1869,12 @@ namespace TaskbarQuota.Taskbar
                         currentOffsetX = targetX;
                         currentOffsetY = targetY;
                     }
-                    else if (ShouldReposition(currentOffsetX, targetX, RepositionDeadbandPx))
+                    else if (locked ? currentOffsetX != targetX : ShouldReposition(currentOffsetX, targetX, RepositionDeadbandPx))
                     {
                         appWindow.Move(new PointInt32(targetX, targetY));
                         currentOffsetX = targetX;
                     }
-                    if (previousQuotaOffsetX != int.MinValue && previousQuotaOffsetX != targetX)
+                    if (!locked && previousQuotaOffsetX != int.MinValue && previousQuotaOffsetX != targetX)
                         AnimateLayoutSurface(hostContent, ref quotaLayoutStoryboard, previousQuotaOffsetX - targetX);
 
                     if (!isActivityVisible || activityAppWindow is null)
@@ -1820,7 +1890,7 @@ namespace TaskbarQuota.Taskbar
                     activityAppWindow.MoveAndResize(new RectInt32(
                         activityX, targetY, ActivityHostWidth, targetHeight));
                     activityOffsetX = activityX;
-                    if (previousActivityOffsetX != int.MinValue && previousActivityOffsetX != activityX)
+                    if (!locked && previousActivityOffsetX != int.MinValue && previousActivityOffsetX != activityX)
                         AnimateLayoutSurface(activityHostContent, ref activityLayoutStoryboard, previousActivityOffsetX - activityX);
                 }, cancellationToken);
             }
@@ -1887,6 +1957,7 @@ namespace TaskbarQuota.Taskbar
 
         public void StartDragging()
         {
+            if (leftLocked) return;
             if (isDragging || appWindow is null || hostContent is null || summaryPanel is null) return;
             draggingActivity = false;
             CaptureDragOrigins();
@@ -1971,6 +2042,7 @@ namespace TaskbarQuota.Taskbar
 
         private void WidgetSummary_PointerPressed(object sender, PointerRoutedEventArgs e)
         {
+            if (leftLocked) return;
             var dragWindow = ReferenceEquals(sender, activitySummary) ? activityAppWindow : appWindow;
             if (dragWindow is null || sender is not Microsoft.UI.Xaml.UIElement element) return;
             draggingActivity = ReferenceEquals(sender, activitySummary);

@@ -406,11 +406,7 @@ namespace TaskbarQuota.Controls
         {
             var activity = _lastAppliedProvider is { } provider
                 ? _lastActivitySnapshot.TrackedItems
-                    .Where(item => AreActivityProvidersEquivalent(item.Provider, provider))
-                    .OrderByDescending(item => item.IsLive)
-                    .ThenByDescending(item => ActivityStatusPriority(item.Status))
-                    .ThenByDescending(item => item.UpdatedAt)
-                    .FirstOrDefault()
+                    .FirstOrDefault(item => AreActivityProvidersEquivalent(item.Provider, provider))
                 : null;
             _agentStatus = activity?.Status;
             UpdateBadgeFill();
@@ -422,16 +418,6 @@ namespace TaskbarQuota.Controls
                     && right is ProviderId.Cline or ProviderId.ClinePass
                 || left is ProviderId.OpenCode or ProviderId.OpenCodeGo
                     && right is ProviderId.OpenCode or ProviderId.OpenCodeGo;
-
-        private static int ActivityStatusPriority(AgentActivityStatus status) => status switch
-        {
-            AgentActivityStatus.Working => 5,
-            AgentActivityStatus.Waiting => 4,
-            AgentActivityStatus.Idle => 3,
-            AgentActivityStatus.Failed => 2,
-            AgentActivityStatus.Completed => 1,
-            _ => 0,
-        };
 
         private void UpdateBadgeFill()
         {

@@ -72,9 +72,8 @@ namespace TaskbarQuota
             AgentActivityService.Instance.Changed += OnActivityChanged;
             // Status durations ("Idle · 12m") tick on their own; refresh just those labels between scans.
             _activityElapsedTimer = DispatcherQueue.CreateTimer();
-            _activityElapsedTimer.Interval = TimeSpan.FromSeconds(30);
+            _activityElapsedTimer.IsRepeating = false;
             _activityElapsedTimer.Tick += (_, _) => RefreshActivityElapsed();
-            _activityElapsedTimer.Start();
 
             SystemBackdrop = new DesktopAcrylicBackdrop();
             ThemeService.Register(Root);
@@ -114,6 +113,10 @@ namespace TaskbarQuota
         /// </summary>
         private void OnClosed(object sender, WindowEventArgs args)
         {
+            _shown = false;
+            _showingActivity = false;
+            _selectedActivityId = null;
+            _activityElapsedTimer.Stop();
             Closed -= OnClosed;
             Activated -= OnActivated;
             ThemeService.Unregister(Root);
@@ -215,6 +218,7 @@ namespace TaskbarQuota
 
         private void ShowCostPage()
         {
+            _activityElapsedTimer.Stop();
             if (_showingActivity)
                 AgentActivityService.Instance.AcknowledgeAll();
             _selectedActivityId = null;
@@ -238,18 +242,22 @@ namespace TaskbarQuota
                 ShowActivityPanel();
             else
                 ShowProviderDashboard();
-            RenderActivity(AgentActivityService.Instance.Snapshot);
 
             if (!showActivity && provider is { } clickedProvider)
                 _dashboardViewModel.SelectWidgetProvider(clickedProvider);
 
             PresentAbove();
+            // ItemsForDisplay puts the requested session first. Scroll once for a user
+            // opening it, never on subsequent scans, and do not enqueue a focus request.
+            if (_shown && _showingActivity && _selectedActivityId is not null)
+                ActivityScrollViewer.ChangeView(null, 0d, null, disableAnimation: true);
         }
 
         private void PresentAbove()
         {
             Log.Debug("[cost-flyout] present above");
             _shown = true;
+            ScheduleActivityElapsed(DateTimeOffset.Now);
             UpdateSurfaceControls();
             ApplyFlyoutBounds();
             GetAppWindow().Show();
@@ -296,9 +304,11 @@ namespace TaskbarQuota
 
         private void ShowProviderDashboard()
         {
+            _activityElapsedTimer.Stop();
             if (_showingActivity)
                 AgentActivityService.Instance.AcknowledgeAll();
             _showingActivity = false;
+            _selectedActivityId = null;
             _showingCost = false;
             EnsureDashboardLoaded();
             ActivityPanel.Visibility = Visibility.Collapsed;
@@ -313,6 +323,7 @@ namespace TaskbarQuota
             EnsureDashboardLoaded();
             ActivityPanel.Visibility = Visibility.Visible;
             ContentFrame.Visibility = Visibility.Collapsed;
+            RenderActivity(AgentActivityService.Instance.Snapshot);
             UpdateActivityControls();
             ScheduleFlyoutBoundsUpdate();
         }
@@ -423,8 +434,15 @@ namespace TaskbarQuota
             WidgetSettingsService.ApplyFloatingOpacity(percent / 100d);
         }
 
-        private void OnActivityChanged(AgentActivitySnapshot snapshot)
-            => DispatcherQueue.TryEnqueue(() => RenderActivity(snapshot));
+        private void OnActivityChanged(AgentActivitySnapshot _)
+            => DispatcherQueue.TryEnqueue(RefreshVisibleActivity);
+
+        private void RefreshVisibleActivity()
+        {
+            // The notification may predate Hide() or a new open. Use the current snapshot.
+            if (FlyoutNavigation.CanRefreshActivity(_shown, _showingActivity))
+                RenderActivity(AgentActivityService.Instance.Snapshot);
+        }
 
         private void RenderActivity(AgentActivitySnapshot snapshot)
         {
@@ -436,7 +454,7 @@ namespace TaskbarQuota
             ActivityEmptyState.Text = monitoringEnabled ? "No recent agent activity" : "Agent activity monitoring is off";
             ActivityEmptyState.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             ActivityScrollViewer.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            FrameworkElement? selectedCard = null;
+            string listName = "Agent activity list";
 
             foreach (var item in items)
             {
@@ -451,18 +469,19 @@ namespace TaskbarQuota
                     BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
                     BorderThickness = new Thickness(1),
                 };
-                var statusDuration = item.StatusDurationText(now);
-                var accessibleName = statusDuration is null
-                    ? $"{ActivityTitle(item)}, {ActivityProviderLabel(item)}, {item.StatusText}. {item.Step}"
-                    : $"{ActivityTitle(item)}, {ActivityProviderLabel(item)}, {item.StatusText}, {statusDuration}. {item.Step}";
+                var hasStep = !string.IsNullOrWhiteSpace(item.Step);
+                var accessibleName = $"{ActivityTitle(item)}, {ActivityProviderLabel(item)}, {item.StatusText}";
+                if (item.StatusDurationText(now) is { } statusDuration)
+                    accessibleName += $", {statusDuration}";
+                if (hasStep)
+                    accessibleName += $". {item.Step}";
                 AutomationProperties.SetName(card, accessibleName);
                 AutomationProperties.SetAutomationId(card, $"AgentActivityCard_{ActivityList.Children.Count}");
                 if (item.Id == _selectedActivityId)
                 {
                     card.BorderBrush = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
                     card.BorderThickness = new Thickness(2);
-                    selectedCard = card;
-                    AutomationProperties.SetName(ActivityScrollViewer, $"Selected agent activity. {accessibleName}");
+                    listName = $"Selected agent activity. {accessibleName}";
                 }
                 var row = new Grid { ColumnSpacing = 10 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
@@ -475,7 +494,8 @@ namespace TaskbarQuota
                 var metadataBlock = new TextBlock { Text = ActivityMetadata(item, now), Foreground = mutedTextBrush, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] };
                 _activityMetadataBlocks.Add((metadataBlock, item));
                 text.Children.Add(metadataBlock);
-                text.Children.Add(new TextBlock { Text = item.Step, Foreground = mutedTextBrush, TextTrimming = TextTrimming.CharacterEllipsis, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] });
+                if (hasStep)
+                    text.Children.Add(new TextBlock { Text = item.Step, Foreground = mutedTextBrush, TextTrimming = TextTrimming.CharacterEllipsis, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] });
                 if (item.SubagentCount > 0)
                     text.Children.Add(new TextBlock { Text = $"▸ {item.SubagentCount} subagents", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] });
                 Grid.SetColumn(text, 1);
@@ -486,19 +506,13 @@ namespace TaskbarQuota
                 ActivityList.Children.Add(card);
             }
 
-            if (_showingActivity && selectedCard is not null)
-            {
-                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-                {
-                    selectedCard.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
-                    ActivityScrollViewer.Focus(FocusState.Programmatic);
-                });
-            }
+            AutomationProperties.SetName(ActivityScrollViewer, listName);
+            ScheduleActivityElapsed(now);
         }
 
         private static string ActivityMetadata(AgentActivityItem item, DateTimeOffset now)
         {
-            var status = item.StatusDurationText(now) is { } duration ? $"{item.StatusText} · {duration}" : item.StatusText;
+            var status = item.StatusWithDuration(now);
             return string.IsNullOrWhiteSpace(item.Model)
                 ? $"{ActivityProviderLabel(item)} · {status}"
                 : $"{ActivityProviderLabel(item)} · {item.Model} · {status}";
@@ -506,11 +520,25 @@ namespace TaskbarQuota
 
         private void RefreshActivityElapsed()
         {
-            if (!_shown || !_showingActivity)
+            if (!FlyoutNavigation.CanRefreshActivity(_shown, _showingActivity))
                 return;
             var now = DateTimeOffset.Now;
             foreach (var (block, item) in _activityMetadataBlocks)
                 block.Text = ActivityMetadata(item, now);
+            ScheduleActivityElapsed(now);
+        }
+
+        private void ScheduleActivityElapsed(DateTimeOffset now)
+        {
+            _activityElapsedTimer.Stop();
+            if (!FlyoutNavigation.CanRefreshActivity(_shown, _showingActivity))
+                return;
+            var next = _activityMetadataBlocks.Select(row => row.Item.DurationRefreshDelay(now)).Min();
+            if (next is { } delay)
+            {
+                _activityElapsedTimer.Interval = delay;
+                _activityElapsedTimer.Start();
+            }
         }
 
         // Working/Waiting sessions would reappear on the next scan, so only settled rows are dismissible.
@@ -575,6 +603,10 @@ namespace TaskbarQuota
         private static string ActivityProviderLabel(AgentActivityItem item)
         {
             var provider = ActivityProviderDisplayName(item.Provider);
+            if (item.IsClaudeRemote)
+                return item.Id.StartsWith("claude-ssh:", StringComparison.Ordinal) ? "Claude SSH" : "Claude Remote Control";
+            if (item.RemoteProject is not null)
+                return $"{provider} Remote";
             return string.IsNullOrWhiteSpace(item.Host) ? provider : $"{provider} through {item.Host}";
         }
 
@@ -662,7 +694,7 @@ namespace TaskbarQuota
             WidgetSettingsService.ApplyEnableAgentActivityMonitoring(
                 !WidgetSettingsService.EnableAgentActivityMonitoring);
             UpdateActivityControls();
-            RenderActivity(AgentActivityService.Instance.Snapshot);
+            RefreshVisibleActivity();
         }
 
         private void RegisterWindowSizeHooks()
@@ -791,10 +823,14 @@ namespace TaskbarQuota
         {
             if (!_shown) return;
             Log.Debug($"[cost-flyout] hide showingCost={_showingCost}");
+            bool acknowledge = _showingActivity;
             _shown = false;
+            _showingActivity = false;
+            _selectedActivityId = null;
+            _activityElapsedTimer.Stop();
             _lastAppliedBounds = null;
             GetAppWindow().Hide();
-            if (_showingActivity)
+            if (acknowledge)
                 AgentActivityService.Instance.AcknowledgeAll();
         }
 

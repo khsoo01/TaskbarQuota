@@ -31,7 +31,7 @@
 
             <TextBlock Text="Appearance" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,2"/>
 
-            <tk:SettingsCard Header="Theme" Description="Choose how TaskbarQuota looks.">
+            <tk:SettingsCard Header="Theme" Description="Choose how TaskbarQuota Custom looks.">
                 <tk:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE771;"/>
                 </tk:SettingsCard.HeaderIcon>
@@ -132,7 +132,7 @@
 
             <tk:SettingsCard x:Name="TaskbarPlacementCard"
                              Header="Taskbar screens"
-                             Description="Show the same usage on every taskbar, choose one screen, or keep one active provider per screen. Screens are numbered from the current layout, primary first. With two or more screens, Adaptive mode also lets each pinned provider target a fixed screen.">
+                             Description="Split quota and tasks across taskbars or choose where to show both. With one taskbar, both stay on the primary screen. Adaptive follows each agent.">
                 <tk:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE7F4;"/>
                 </tk:SettingsCard.HeaderIcon>
@@ -141,6 +141,27 @@
                           MinWidth="200"
                           AutomationProperties.Name="Taskbar screens"
                           AutomationProperties.AutomationId="TaskbarPlacementCombo"/>
+            </tk:SettingsCard>
+
+            <tk:SettingsCard x:Name="LockTaskbarLeftCard" Header="Lock widgets to the left"
+                             Description="Keep quota and tasks at the left edge of each taskbar, clear of Windows buttons. Turn off to restore your saved positions and allow dragging.">
+                <tk:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE72E;"/>
+                </tk:SettingsCard.HeaderIcon>
+                <ToggleSwitch x:Name="LockTaskbarLeftToggle" Toggled="OnLockTaskbarLeftToggled"
+                              AutomationProperties.Name="Lock widgets to the left"/>
+            </tk:SettingsCard>
+
+            <tk:SettingsCard Header="Claude Remote Control"
+                             Description="In Claude Desktop, open Code and group sessions by Status. Idle sessions stay in the activity list. A connection alone won't create a task.">
+                <tk:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE968;"/>
+                </tk:SettingsCard.HeaderIcon>
+                <StackPanel Spacing="4" Width="244">
+                    <ToggleSwitch x:Name="ClaudeRemoteToggle" Toggled="OnClaudeRemoteToggled"
+                                  AutomationProperties.Name="Show Claude Remote Control sessions"/>
+                    <TextBlock x:Name="ClaudeRemoteStatus" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"/>
+                </StackPanel>
             </tk:SettingsCard>
 
             <tk:SettingsCard x:Name="FloatingOpacityCard"
@@ -253,7 +274,7 @@
             <StackPanel x:Name="ProviderSettingsPanel" Spacing="4"/>
 
             <TextBlock Text="Behavior" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,16,0,2"/>
-            <tk:SettingsCard Header="Open at startup" Description="Start TaskbarQuota with Windows and show only the usage widget.">
+            <tk:SettingsCard Header="Open at startup" Description="Start TaskbarQuota Custom with Windows and show the widgets.">
                 <tk:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE7F4;"/>
                 </tk:SettingsCard.HeaderIcon>
@@ -363,7 +384,7 @@
                             <Image Source="ms-appx:///Assets/TaskBarQuota.png" Stretch="UniformToFill"/>
                         </Border>
                         <StackPanel VerticalAlignment="Center" Spacing="2">
-                            <TextBlock Text="TaskbarQuota" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                            <TextBlock Text="TaskbarQuota Custom" Style="{StaticResource BodyStrongTextBlockStyle}"/>
                             <TextBlock x:Name="VersionLabel"
                                        Opacity="0.6"
                                        Style="{StaticResource CaptionTextBlockStyle}"/>

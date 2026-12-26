@@ -13,7 +13,20 @@ namespace TaskbarQuota.Services;
 
 public sealed class UpdateCheckerService
 {
-    private const string LatestReleaseUrl = "https://api.github.com/repos/zioder/TaskbarQuota/releases/latest";
+    private static readonly string? LatestReleaseUrl = CustomReleaseUrl(
+        typeof(UpdateCheckerService).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+            .Cast<System.Reflection.AssemblyMetadataAttribute>()
+            .FirstOrDefault(a => a.Key == "CustomRepository")?.Value);
+
+    internal static string? CustomReleaseUrl(string? repository)
+    {
+        if (string.IsNullOrEmpty(repository)
+            || repository.Equals("zioder/TaskbarQuota", StringComparison.OrdinalIgnoreCase)
+            || !System.Text.RegularExpressions.Regex.IsMatch(repository, @"\A[a-zA-Z0-9-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\z"))
+            return null;
+        return $"https://api.github.com/repos/{repository}/releases/latest";
+    }
     private const string HttpUserAgent = "TaskbarQuota";
     // One client for the process lifetime: a per-call HttpClient leaks a connection pool each time.
     private static readonly HttpClient SharedClient = new(new SocketsHttpHandler
@@ -30,11 +43,13 @@ public sealed class UpdateCheckerService
         AppDistributionChannel distributionChannel,
         CancellationToken cancellationToken = default)
     {
+        if (LatestReleaseUrl is null) return UpdateCheckResult.UpToDate;
         using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseUrl);
         request.Headers.UserAgent.ParseAdd(HttpUserAgent);
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
 
         using var response = await SharedClient.SendAsync(request, cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return UpdateCheckResult.UpToDate;
         response.EnsureSuccessStatusCode();
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);

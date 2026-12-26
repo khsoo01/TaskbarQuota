@@ -27,6 +27,9 @@ namespace TaskbarQuota.Taskbar
         private static TrayIconWithContextMenu? _trayIcon;
         private static DispatcherQueueController? _trayQueueController;
         private static PopupMenuItem? _clickThroughMenuItem;
+        private static PopupMenuItem? _leftLockMenuItem;
+        private static PopupMenuItem? _moveMenuItem;
+        private static PopupMenuItem? _resetMenuItem;
         private static System.Drawing.Icon? _trayIconSource;
         internal static bool TrayIconUnavailable { get; private set; }
         private static readonly Dictionary<IntPtr, TaskBarWidget> Widgets = new();
@@ -537,11 +540,16 @@ namespace TaskbarQuota.Taskbar
 
         private static void CreateTrayIcon(bool clickThrough)
         {
-            var open = new PopupMenuItem("Open TaskbarQuota", (_, _) => _dispatcher?.TryEnqueue(() => _showMainWindow?.Invoke()));
+            var open = new PopupMenuItem("Open TaskbarQuota Custom", (_, _) => _dispatcher?.TryEnqueue(() => _showMainWindow?.Invoke()));
             var activity = new PopupMenuItem("Open agent activity", (_, _) => _dispatcher?.TryEnqueue(
                 () => ToggleActivityFlyout(anchorHandle: null, selectedActivityId: null)));
             var move = new PopupMenuItem("Move usage widget", (_, _) => _dispatcher?.TryEnqueue(StartMoveActiveSurface));
             var reset = new PopupMenuItem("Reset widget positions", (_, _) => _dispatcher?.TryEnqueue(ResetActiveSurfacePositions));
+            _moveMenuItem = move;
+            _resetMenuItem = reset;
+            _leftLockMenuItem = new PopupMenuItem("Lock widgets to the left", (_, _) => _dispatcher?.TryEnqueue(
+                () => WidgetSettingsService.ApplyLockTaskbarLeft(!WidgetSettingsService.LockTaskbarLeft)));
+            UpdateTrayPositionCommands();
             // Always reachable escape hatch: a click-through floating window cannot be right-clicked.
             _clickThroughMenuItem = new PopupMenuItem(
                 "Floating widget click-through (hold Ctrl to interact)",
@@ -567,8 +575,8 @@ namespace TaskbarQuota.Taskbar
             _trayIconSource = icon;
             _trayIcon = new TrayIconWithContextMenu
             {
-                ContextMenu = new PopupMenu { Items = { open, activity, new PopupMenuSeparator(), move, reset, _clickThroughMenuItem, new PopupMenuSeparator(), star, quit } },
-                ToolTip = "TaskbarQuota",
+                ContextMenu = new PopupMenu { Items = { open, activity, new PopupMenuSeparator(), _leftLockMenuItem, move, reset, _clickThroughMenuItem, new PopupMenuSeparator(), star, quit } },
+                ToolTip = "TaskbarQuota Custom",
                 Icon = icon?.Handle ?? System.Drawing.SystemIcons.Application.Handle,
             };
             _trayIcon.MessageWindow.MouseEventReceived += (_, e) =>
@@ -636,7 +644,21 @@ namespace TaskbarQuota.Taskbar
                 _trayIconSource?.Dispose();
                 _trayIconSource = null;
                 _clickThroughMenuItem = null;
+                _leftLockMenuItem = _moveMenuItem = _resetMenuItem = null;
             }
+        }
+
+        private static void UpdateTrayPositionCommands()
+        {
+            bool taskbar = WidgetSettingsService.CurrentSurface == WidgetSurfaceMode.Taskbar;
+            bool locked = taskbar && WidgetSettingsService.LockTaskbarLeft;
+            if (_leftLockMenuItem is not null)
+            {
+                _leftLockMenuItem.Enabled = taskbar;
+                _leftLockMenuItem.Checked = locked;
+            }
+            if (_moveMenuItem is not null) _moveMenuItem.Enabled = !locked;
+            if (_resetMenuItem is not null) _resetMenuItem.Enabled = !locked;
         }
 
         private static void StartMoveActiveSurface()
@@ -1275,7 +1297,7 @@ namespace TaskbarQuota.Taskbar
                 ? h
                 : IsFloatingSurface
                     ? _floatingWindow?.Handle ?? IntPtr.Zero
-                    : PrimaryWidget() is { IsAlive: true } primary
+                    : (Widgets.Values.FirstOrDefault(w => w.IsAlive && w.HasVisibleActivity) ?? PrimaryWidget()) is { IsAlive: true } primary
                         ? primary.ActivityHandle
                         : IntPtr.Zero;
 
@@ -1530,7 +1552,10 @@ namespace TaskbarQuota.Taskbar
                 {
                     if (_clickThroughMenuItem is not null)
                         _clickThroughMenuItem.Checked = clickThrough;
+                    UpdateTrayPositionCommands();
                 });
+                foreach (var widget in Widgets.Values.ToArray())
+                    if (widget.IsAlive) widget.RefreshLeftLock();
                 ConfigureActivityTimer();
                 // A policy change must clear activity held by a pending empty-scan grace period.
                 if (WidgetSettingsService.CurrentSurface != _activeSurface)

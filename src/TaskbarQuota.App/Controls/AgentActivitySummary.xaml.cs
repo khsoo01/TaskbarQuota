@@ -32,13 +32,14 @@ public sealed partial class AgentActivitySummary : UserControl
     /// </summary>
     public bool UseApplicationChromeColors { get; set; }
     public AgentActivityItem? FollowedItem { get; private set; }
-    private string? _followedId;
+    private readonly AgentActivitySelection _selection = new();
     private AgentActivitySnapshot _snapshot = new(Array.Empty<AgentActivityItem>());
     private ProviderId? _activeProvider;
     private Storyboard? _selectionStoryboard;
     private Storyboard? _appearanceStoryboard;
     private bool _hasAppeared;
     private readonly DispatcherTimer _wheelGestureEndTimer;
+    private readonly DispatcherTimer _elapsedTimer = new();
     private bool _wheelGestureActive;
 
     public AgentActivitySummary()
@@ -56,7 +57,13 @@ public sealed partial class AgentActivitySummary : UserControl
             _wheelGestureEndTimer.Stop();
             _wheelGestureActive = false;
         };
-        Loaded += (_, _) => ApplyForeground();
+        _elapsedTimer.Tick += (_, _) => RefreshStatusLine();
+        Loaded += (_, _) =>
+        {
+            ApplyForeground();
+            RefreshStatusLine();
+        };
+        RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => RefreshStatusLine());
         ActualThemeChanged += (_, _) => ApplyForeground();
         PointerWheelChanged += AgentActivitySummary_PointerWheelChanged;
         Unloaded += (_, _) => StopAnimations();
@@ -64,6 +71,7 @@ public sealed partial class AgentActivitySummary : UserControl
 
     internal void StopAnimations()
     {
+        _elapsedTimer.Stop();
         try { _selectionStoryboard?.Stop(); } catch { }
         try { _appearanceStoryboard?.Stop(); } catch { }
         _selectionStoryboard = null;
@@ -89,21 +97,22 @@ public sealed partial class AgentActivitySummary : UserControl
     {
         _snapshot = snapshot;
         _activeProvider = activeProvider;
-        var items = snapshot.TrackedItems;
-        var item = items.FirstOrDefault(candidate => candidate.Id == _followedId)
-            ?? items.FirstOrDefault(candidate => candidate.IsLive)
-            ?? items.OrderByDescending(candidate => candidate.UpdatedAt).FirstOrDefault();
+        _selection.Refresh(snapshot.TrackedItems);
+        RenderSelection();
+    }
+
+    private void RenderSelection()
+    {
+        var item = _selection.Current;
         if (item is null)
         {
             Visibility = Visibility.Collapsed;
             FollowedItem = null;
-            _followedId = null;
             _hasAppeared = false;
             return;
         }
 
         bool shouldReveal = !_hasAppeared;
-        _followedId = item.Id;
         FollowedItem = item;
         Visibility = Visibility.Visible;
         var providerName = ProviderDisplayName(item.Provider);
@@ -113,13 +122,11 @@ public sealed partial class AgentActivitySummary : UserControl
             item.Status,
             ProviderIcon.ForegroundBrush ?? (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"]);
         ProviderIcon.ForegroundBrush = statusBrush;
-        bool showProviderMarker = !IsSameProvider(item.Provider, activeProvider);
+        bool showProviderMarker = !IsSameProvider(item.Provider, _activeProvider);
         ProviderIcon.Visibility = showProviderMarker ? Visibility.Visible : Visibility.Collapsed;
-        UpdateNavigation(items, item.Id);
+        UpdateNavigation();
         TitleText.Text = ActivityTitle(item);
-        StepText.Text = $"{item.StatusText} · {SummaryText(item)}";
-        var accessibleSummary = $"{ActivityTitle(item)}, {providerName}, {item.StatusText}. {SummaryText(item)}";
-        AutomationProperties.SetName(OpenActivityButton, $"Open agent activity. {accessibleSummary}");
+        RefreshStatusLine();
         AutomationProperties.SetName(ProviderIcon, $"{providerName}, {item.StatusText}");
         ApplyForeground();
         if (shouldReveal)
@@ -156,41 +163,29 @@ public sealed partial class AgentActivitySummary : UserControl
 
     private bool MoveSelection(int direction)
     {
-        var items = NavigationItems(_snapshot.TrackedItems);
-        int currentIndex = items.FindIndex(item => item.Id == _followedId);
-        if (currentIndex < 0)
+        _selection.Refresh(_snapshot.TrackedItems);
+        if (!_selection.Move(direction))
+        {
+            RenderSelection();
             return false;
-
-        int nextIndex = currentIndex + direction;
-        if (nextIndex < 0 || nextIndex >= items.Count)
-            return false;
-
-        _followedId = items[nextIndex].Id;
-        Apply(_snapshot, _activeProvider);
+        }
+        RenderSelection();
         AnimateSelection(direction);
         return true;
     }
 
-    private void UpdateNavigation(IReadOnlyList<AgentActivityItem> items, string selectedId)
+    private void UpdateNavigation()
     {
-        var navigationItems = NavigationItems(items);
-        int index = navigationItems.FindIndex(item => item.Id == selectedId);
+        int index = _selection.Index;
         bool hasSelection = index >= 0;
-        AgentPositionText.Text = hasSelection ? $"{index + 1}/{navigationItems.Count}" : "—";
-        AgentPositionText.Visibility = navigationItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AgentPositionText.Text = hasSelection ? $"{index + 1}/{_selection.Count}" : "—";
+        AgentPositionText.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
 
         PreviousButton.IsEnabled = hasSelection && index > 0;
-        NextButton.IsEnabled = hasSelection && index < navigationItems.Count - 1;
+        NextButton.IsEnabled = hasSelection && index < _selection.Count - 1;
         PreviousButton.Opacity = PreviousButton.IsEnabled ? 1 : 0.35;
         NextButton.Opacity = NextButton.IsEnabled ? 1 : 0.35;
     }
-
-    private static List<AgentActivityItem> NavigationItems(IReadOnlyList<AgentActivityItem> items)
-        => items
-            .OrderByDescending(item => item.IsLive)
-            .ThenBy(item => item.StartedAt)
-            .ThenBy(item => item.Id, StringComparer.Ordinal)
-            .ToList();
 
     private void AnimateSelection(int direction)
     {
@@ -259,6 +254,31 @@ public sealed partial class AgentActivitySummary : UserControl
         storyboard.Begin();
     }
 
+    // Identical snapshots skip rendering. Tick just the label, without changing selection or layout.
+    private void RefreshStatusLine()
+    {
+        _elapsedTimer.Stop();
+        if (FollowedItem is not { } item || Visibility != Visibility.Visible)
+            return;
+
+        var (text, next) = CompactStatus(item, DateTimeOffset.Now);
+        StepText.Text = text;
+        var accessibleSummary = $"{TitleText.Text}, {ProviderDisplayName(item.Provider)}, {text}";
+        AutomationProperties.SetName(OpenActivityButton, $"Open agent activity. {accessibleSummary}");
+        if (IsLoaded && next.HasValue)
+        {
+            _elapsedTimer.Interval = next.Value;
+            _elapsedTimer.Start();
+        }
+    }
+
+    internal static (string Text, TimeSpan? RefreshAfter) CompactStatus(AgentActivityItem item, DateTimeOffset now)
+    {
+        if (item.RemoteProject is null)
+            return ($"{item.StatusText} · {SummaryText(item)}", null);
+        return (item.StatusWithDuration(now), item.DurationRefreshDelay(now));
+    }
+
     private static string SummaryText(AgentActivityItem item) => item.Status switch
     {
         AgentActivityStatus.Completed => string.IsNullOrWhiteSpace(item.Step) || item.Step == "Completed"
@@ -315,8 +335,9 @@ public sealed partial class AgentActivitySummary : UserControl
                 || (activityProvider is ProviderId.OpenCode && active is ProviderId.OpenCodeGo)
                 || (activityProvider is ProviderId.OpenCodeGo && active is ProviderId.OpenCode));
 
-    private static string ActivityTitle(AgentActivityItem item)
-        => !string.IsNullOrWhiteSpace(item.Host)
+    internal static string ActivityTitle(AgentActivityItem item)
+        => item.RemoteProject is not null ? $"Remote · {item.Title}"
+            : !string.IsNullOrWhiteSpace(item.Host)
             && string.Equals(item.Title, ProviderDisplayName(item.Provider), StringComparison.OrdinalIgnoreCase)
             ? $"{ProviderDisplayName(item.Provider)} through {item.Host}"
             : item.Title;

@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TaskbarQuota.Diagnostics;
+using TaskbarQuota.Usage;
 
 namespace TaskbarQuota.Services
 {
@@ -130,14 +131,15 @@ namespace TaskbarQuota.Services
         public static Task<ClaudeTokens> LoginAsync(CancellationToken ct = default)
             => throw new InvalidOperationException("Claude login requires pasting the authorization code shown in the browser.");
 
-        /// <summary>Returns a valid (refreshed if needed) token, or null if not logged in / refresh failed.</summary>
+        /// <summary>Returns null when no usable grant remains. A temporary outage keeps the last usage snapshot.</summary>
         public static async Task<ClaudeTokens?> GetValidTokensAsync(CancellationToken ct = default)
         {
             var tokens = Load();
             if (tokens is null) return null;
             if (!tokens.IsExpired) return tokens;
             if (string.IsNullOrEmpty(tokens.RefreshToken)) return null;
-            if (!CanAttemptRefresh(tokens.RefreshToken!, DateTimeOffset.UtcNow)) return null;
+            if (!CanAttemptRefresh(tokens.RefreshToken!, DateTimeOffset.UtcNow))
+                return RefreshUnavailable(tokens.RefreshToken!);
 
             try
             {
@@ -160,9 +162,23 @@ namespace TaskbarQuota.Services
             }
             catch (Exception ex)
             {
-                RecordRefreshFailure(tokens.RefreshToken!, ex.Message, DateTimeOffset.UtcNow);
-                return null;
+                RecordRefreshFailure(tokens.RefreshToken!, ex.Message, DateTimeOffset.UtcNow,
+                    nameResolutionFailed: ex is HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError });
+                return RefreshUnavailable(tokens.RefreshToken!);
             }
+        }
+
+        // Null lets the provider fall through to other accounts and ultimately "Login required".
+        // Preserve the selected account and the normal stale-data fallback while a retry is pending.
+        internal static ClaudeTokens? RefreshUnavailable(string refreshToken)
+        {
+            lock (RefreshGateLock)
+            {
+                if (string.Equals(_rejectedRefreshToken, refreshToken, StringComparison.Ordinal))
+                    return null;
+            }
+            throw new ProviderException(ProviderErrorKind.Other,
+                "Claude sign-in refresh temporarily unavailable. Retrying automatically.");
         }
 
         /// <summary>
@@ -179,7 +195,8 @@ namespace TaskbarQuota.Services
             }
         }
 
-        internal static void RecordRefreshFailure(string refreshToken, string message, DateTimeOffset now)
+        internal static void RecordRefreshFailure(string refreshToken, string message, DateTimeOffset now,
+            bool nameResolutionFailed = false)
         {
             lock (RefreshGateLock)
             {
@@ -191,8 +208,11 @@ namespace TaskbarQuota.Services
                 }
 
                 _refreshFailures++;
-                _refreshBlockedUntil = now + RefreshBackoff(_refreshFailures);
-                Log.Debug($"[claude-oauth] refresh failed ({_refreshFailures}x), next attempt after {_refreshBlockedUntil.ToLocalTime():HH:mm}: {message}");
+                // On resume the network may still be coming up. DNS failure means no request reached the server.
+                var delay = nameResolutionFailed && _refreshFailures == 1
+                    ? TimeSpan.FromSeconds(30) : RefreshBackoff(_refreshFailures);
+                _refreshBlockedUntil = now + delay;
+                Log.Debug($"[claude-oauth] refresh failed ({_refreshFailures}x), next attempt after {_refreshBlockedUntil.ToLocalTime():HH:mm:ss}: {message}");
             }
         }
 

@@ -78,7 +78,7 @@ namespace TaskbarQuota
             SetTitleBar(AppTitleBar);
 
             var appWindow = GetAppWindow();
-            appWindow.Title = "TaskbarQuota";
+            appWindow.Title = "TaskbarQuota Custom";
             appWindow.Closing += MainAppWindow_Closing;
             SetWindowIcon();
             if (appWindow.TitleBar is { } tb)

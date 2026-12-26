@@ -150,7 +150,7 @@ public sealed partial class FloatingUsageWindow : Window
         _appWindow = GetAppWindow();
         try { _appWindow.IsShownInSwitchers = false; } catch { }
         _appWindow.SetPresenter(presenter);
-        _appWindow.Title = "TaskbarQuota";
+        _appWindow.Title = "TaskbarQuota Custom";
         InitializeAcrylicBackdrop();
 
         ContentHost.Clicked += OnContentClicked;

@@ -34,7 +34,19 @@ public sealed record AgentActivityItem(
     /// <summary>When the item entered its current status; set by <see cref="AgentActivityService"/>.</summary>
     public DateTimeOffset? StatusSince { get; init; }
 
+    public string? RemoteProject { get; init; }
+    public bool IsClaudeRemote => Provider == ProviderId.Claude && RemoteProject != null;
+
     public bool IsLive => Status is AgentActivityStatus.Working or AgentActivityStatus.Waiting or AgentActivityStatus.Idle;
+    internal int DisplayPriority => Status switch
+    {
+        AgentActivityStatus.Waiting => 5,
+        AgentActivityStatus.Working => 4,
+        AgentActivityStatus.Failed => 3,
+        AgentActivityStatus.Completed => 2,
+        AgentActivityStatus.Idle => 1,
+        _ => 0,
+    };
     public string StatusText => Status switch
     {
         AgentActivityStatus.Working => "Working",
@@ -48,6 +60,19 @@ public sealed record AgentActivityItem(
     /// <summary>Time spent in the current status, e.g. "12m" or "1h 5m"; null when unknown.</summary>
     public string? StatusDurationText(DateTimeOffset now)
         => StatusSince is { } since ? FormatElapsed(now - since) : null;
+
+    internal string StatusWithDuration(DateTimeOffset now)
+        => StatusDurationText(now) is { } duration ? $"{StatusText} · {duration}" : StatusText;
+
+    // Schedule changes on the same minute boundary in the widget and the open flyout.
+    internal TimeSpan? DurationRefreshDelay(DateTimeOffset now)
+    {
+        if (StatusSince is not { } since)
+            return null;
+        var elapsed = now - since;
+        var unit = elapsed.TotalDays < 1 ? TimeSpan.TicksPerMinute : TimeSpan.TicksPerDay;
+        return TimeSpan.FromTicks(Math.Max(unit - elapsed.Ticks % unit, 20 * TimeSpan.TicksPerMillisecond));
+    }
 
     public static string FormatElapsed(TimeSpan elapsed)
     {
@@ -73,14 +98,13 @@ public sealed record AgentActivitySnapshot(IReadOnlyList<AgentActivityItem> Item
         .Select(ToCompactItem)
         .Where(item => item is not null)
         .Select(item => item!)
+        .OrderByDescending(item => item.DisplayPriority)
+        .ThenByDescending(item => item.StartedAt)
+        .ThenBy(item => item.Id, StringComparer.Ordinal)
         .ToArray();
 
     public IReadOnlyList<AgentActivityItem> TrackedItems => CompactItems;
-    public AgentActivityItem? Primary => CompactItems
-        .Where(item => item.Status is AgentActivityStatus.Working or AgentActivityStatus.Waiting)
-        .OrderByDescending(item => item.UpdatedAt)
-        .FirstOrDefault()
-        ?? CompactItems.OrderByDescending(item => item.UpdatedAt).FirstOrDefault();
+    public AgentActivityItem? Primary => CompactItems.FirstOrDefault();
 
     public bool HasLiveItems => Items.Any(item => item.IsLive);
     public bool HasUnreadCompletions => Items.Any(item => item.Status is AgentActivityStatus.Completed or AgentActivityStatus.Failed);

@@ -70,6 +70,10 @@ internal static class TaskbarContentRouter
         if (mode == TaskbarPlacementMode.AllDisplays)
             return snapshot;
 
+        if (mode is TaskbarPlacementMode.QuotaPrimary or TaskbarPlacementMode.TasksPrimary)
+            return SplitMatches(mode, true, targetDisplayKey, primaryDisplayKey, availableDisplayKeys)
+                ? snapshot : new AgentActivitySnapshot([]);
+
         var items = snapshot.Items
             .Where(item => IsRoutedToDisplay(
                 item.Provider,
@@ -97,6 +101,15 @@ internal static class TaskbarContentRouter
         return new AgentActivitySnapshot(items, runItems);
     }
 
+    private static bool SplitMatches(TaskbarPlacementMode mode, bool tasks, string target, string primary,
+        IReadOnlySet<string> displays)
+    {
+        if (!displays.Contains(target)) return false;
+        if (displays.Count == 1) return true;
+        bool usePrimary = tasks ? mode == TaskbarPlacementMode.TasksPrimary : mode == TaskbarPlacementMode.QuotaPrimary;
+        return usePrimary == string.Equals(target, primary, StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static bool IsRoutedToDisplay(
         ProviderId provider,
         TaskbarPlacementMode mode,
@@ -110,6 +123,8 @@ internal static class TaskbarContentRouter
     {
         if (mode == TaskbarPlacementMode.AllDisplays)
             return true;
+        if (mode is TaskbarPlacementMode.QuotaPrimary or TaskbarPlacementMode.TasksPrimary)
+            return SplitMatches(mode, false, targetDisplayKey, primaryDisplayKey, availableDisplayKeys);
 
         string destination;
         if (mode == TaskbarPlacementMode.SelectedDisplay)

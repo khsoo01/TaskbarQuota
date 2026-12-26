@@ -5,6 +5,10 @@ namespace TaskbarQuota;
 
 internal static class FlyoutNavigation
 {
+    // Check when queued UI work runs, since the user may have closed or switched panels.
+    internal static bool CanRefreshActivity(bool isShown, bool showingActivity)
+        => isShown && showingActivity;
+
     // A second click on the same tile closes its popup. Another tile (or monitor)
     // should instead show the requested provider at that tile's anchor.
     internal static bool ShouldHideProvider(

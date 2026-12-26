@@ -52,3 +52,19 @@ src/TaskbarQuota.App/AppPackages/
 # External reference checkout (not part of the app)
 t3code-src/
 BuildAndRun.ps1
+
+# Private local runtime data and diagnostics
+.env
+.env.*
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+*.jsonl
+*.log
+claude-oauth.json
+auth.json
+.credentials.json
+usage-snapshots.json
+*.pem
+*.key

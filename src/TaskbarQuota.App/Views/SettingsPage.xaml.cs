@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using TaskbarQuota.Diagnostics;
+using TaskbarQuota.AgentActivity;
 using TaskbarQuota.Helpers;
 using TaskbarQuota.Services;
 using TaskbarQuota.Taskbar;
@@ -24,6 +25,7 @@ namespace TaskbarQuota.Views
         private bool _suppressProviderMuteEvents;
         private bool _suppressTaskbarPlacementEvents;
         private bool _suppressSurfaceEvents;
+        private readonly DispatcherTimer _remoteStatusTimer = new() { Interval = System.TimeSpan.FromSeconds(2) };
         private Slider? _floatingOpacitySlider;
         private Slider? _floatingWindowOpacitySlider;
         // Per-provider controls, so changing one updates only its own row instead of rebuilding the list.
@@ -55,6 +57,11 @@ namespace TaskbarQuota.Views
         {
             _isInitializing = true;
             InitializeComponent();
+            LockTaskbarLeftToggle.IsOn = WidgetSettingsService.LockTaskbarLeft;
+            ClaudeRemoteToggle.IsOn = WidgetSettingsService.ShowClaudeRemoteSessions;
+            _remoteStatusTimer.Tick += (_, _) => RefreshClaudeRemoteStatus();
+            Loaded += (_, _) => { RefreshClaudeRemoteStatus(); _remoteStatusTimer.Start(); };
+            Unloaded += (_, _) => _remoteStatusTimer.Stop();
             InitializeProviderOrder();
             BuildFloatingOpacitySlider();
             BuildFloatingWindowOpacitySlider();
@@ -549,12 +556,36 @@ namespace TaskbarQuota.Views
             }
         }
 
+        private void OnLockTaskbarLeftToggled(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitializing)
+                WidgetSettingsService.ApplyLockTaskbarLeft(LockTaskbarLeftToggle.IsOn);
+        }
+
+        private void OnClaudeRemoteToggled(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing) return;
+            WidgetSettingsService.ApplyClaudeRemote(ClaudeRemoteToggle.IsOn);
+            RefreshClaudeRemoteStatus();
+        }
+
+        private void RefreshClaudeRemoteStatus()
+        {
+            ClaudeRemoteStatus.Text = !WidgetSettingsService.ShowClaudeRemoteSessions ? "Off"
+                : !WidgetSettingsService.EnableAgentActivityMonitoring
+                || ProviderDiscoveryService.IsExplicitlyDisabled(ProviderId.Claude)
+                ? "Enable Claude and activity monitoring."
+                : ClaudeRemoteActivityReader.Status;
+        }
+
         private void BuildTaskbarPlacementOptions()
         {
             _suppressTaskbarPlacementEvents = true;
             try
             {
                 TaskbarPlacementCombo.Items.Clear();
+                AddTaskbarPlacementOption(new("Primary quota · Secondary tasks", TaskbarPlacementMode.QuotaPrimary));
+                AddTaskbarPlacementOption(new("Primary tasks · Secondary quota", TaskbarPlacementMode.TasksPrimary));
                 AddTaskbarPlacementOption(new("All screens", TaskbarPlacementMode.AllDisplays));
 
                 var seen = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
@@ -747,6 +778,7 @@ namespace TaskbarQuota.Views
 
         private void SetFloatingCardsEnabled(bool floating)
         {
+            LockTaskbarLeftCard.IsEnabled = !floating;
             FloatingOpacityCard.IsEnabled = floating;
             FloatingWindowOpacityCard.IsEnabled = floating;
             FloatingClickThroughCard.IsEnabled = floating;
@@ -853,6 +885,8 @@ namespace TaskbarQuota.Views
                 // ignore — no feedback loop with the slider/toggle change handlers.
                 if (FloatingClickThroughToggle.IsOn != WidgetSettingsService.FloatingClickThrough)
                     FloatingClickThroughToggle.IsOn = WidgetSettingsService.FloatingClickThrough;
+                if (LockTaskbarLeftToggle.IsOn != WidgetSettingsService.LockTaskbarLeft)
+                    LockTaskbarLeftToggle.IsOn = WidgetSettingsService.LockTaskbarLeft;
 
                 // The floating HUD's wheel gestures change these while the page may be open.
                 SyncSlider(_floatingOpacitySlider, FloatingOpacityLabel, WidgetSettingsService.FloatingOpacity);

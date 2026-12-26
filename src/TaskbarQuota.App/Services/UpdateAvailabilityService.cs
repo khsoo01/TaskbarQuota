@@ -166,6 +166,7 @@ public sealed class UpdateAvailabilityService
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(downloaded.FilePath)
             {
                 UseShellExecute = true,
+                ArgumentList = { "/DIR=" + System.IO.Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory) },
             });
             App.Quit();
             return;

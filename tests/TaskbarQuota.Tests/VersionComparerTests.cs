@@ -4,6 +4,17 @@ namespace TaskbarQuota.Tests;
 
 public sealed class VersionComparerTests
 {
+    [Fact]
+    public void CustomUpdatesNeverFallBackToTheUpstreamInstaller()
+    {
+        Assert.Null(UpdateCheckerService.CustomReleaseUrl(null));
+        Assert.Null(UpdateCheckerService.CustomReleaseUrl("zioder/TaskbarQuota"));
+        Assert.Null(UpdateCheckerService.CustomReleaseUrl("https://example.com/fork"));
+        Assert.Equal("https://api.github.com/repos/demo/TaskbarQuota/releases/latest",
+            UpdateCheckerService.CustomReleaseUrl("demo/TaskbarQuota"));
+        Assert.True(VersionComparer.Compare("1.4.3.2", "1.4.3.1") > 0);
+    }
+
     [Theory]
     [InlineData("1.0.0", "1.0.0", 0)]
     [InlineData("v1.0.0", "1.0.0", 0)]

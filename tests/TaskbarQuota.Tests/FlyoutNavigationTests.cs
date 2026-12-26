@@ -5,6 +5,15 @@ namespace TaskbarQuota.Tests;
 public class FlyoutNavigationTests
 {
     [Theory]
+    [InlineData(false, true, false)] // Closed while a refresh was in the UI queue.
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)] // Switched to the quota or cost panel.
+    [InlineData(true, true, true)]
+    public void OnlyTheVisibleActivityPanelReceivesBackgroundUpdates(
+        bool shown, bool activity, bool expected)
+        => Assert.Equal(expected, FlyoutNavigation.CanRefreshActivity(shown, activity));
+
+    [Theory]
     [InlineData(false, false, false, 1, ProviderId.Claude, ProviderId.Claude, false)]
     [InlineData(true, false, false, 1, ProviderId.Claude, ProviderId.Claude, true)]
     [InlineData(true, false, false, 1, ProviderId.Codex, ProviderId.Claude, false)]

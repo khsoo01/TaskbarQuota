@@ -293,8 +293,9 @@ public sealed class AgentActivityService
         var items = _items.Values
             .Where(item => !_dismissed.ContainsKey(item.Id))
             .Where(item => item.IsLive || !_acknowledged.Contains(item.Id))
-            .OrderByDescending(item => item.IsLive)
-            .ThenByDescending(item => item.UpdatedAt)
+            .OrderByDescending(item => item.DisplayPriority)
+            .ThenByDescending(item => item.StartedAt)
+            .ThenBy(item => item.Id, StringComparer.Ordinal)
             .ToArray();
         var runItems = items
             .Where(item => _runIds.Contains(item.Id))

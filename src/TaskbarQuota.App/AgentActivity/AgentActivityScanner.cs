@@ -27,6 +27,9 @@ internal sealed class AgentActivityScanner
     private static readonly TimeSpan ScanLogHeartbeatInterval = TimeSpan.FromSeconds(60);
     private readonly string _home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private CodexThreadNameResolver _threadNames = new();
+    private CodexRemoteActivityReader _remoteCodex = new();
+    private ClaudeRemoteActivityReader _remoteClaude = new();
+    private ClaudeDesktopSessions _claudeDesktop = new();
     private readonly object _candidateGate = new();
     private readonly Dictionary<string, (ProviderId Provider, string Path, DateTimeOffset Modified)> _knownCandidates =
         new(StringComparer.OrdinalIgnoreCase);
@@ -101,6 +104,7 @@ internal sealed class AgentActivityScanner
         var parsed = new List<AgentActivityItem>();
         var liveClaims = new Dictionary<ProviderId, int>();
         var now = DateTimeOffset.Now;
+        var desktopSessions = _claudeDesktop.Read(now);
         foreach (var file in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -145,6 +149,13 @@ internal sealed class AgentActivityScanner
             }
             else if (TryRead(file.Provider, file.Path, file.Modified, claimLive, out var item))
             {
+                if (file.Provider == ProviderId.Claude &&
+                    desktopSessions.TryGetValue(Path.GetFileNameWithoutExtension(file.Path), out var session))
+                {
+                    // SSH mirrors can lag behind the running agent. They must not take a local process slot.
+                    if (!string.IsNullOrEmpty(session.SshHost)) continue;
+                    item = item with { Title = session.Title };
+                }
                 candidateItems.Add(item);
             }
 
@@ -157,7 +168,15 @@ internal sealed class AgentActivityScanner
             parsed.AddRange(candidateItems);
         }
 
-        var result = ApplyActiveHostFallback(GroupSessions(parsed))
+        // Remote sessions have no local transcript or one-to-one process. Merge after
+        // process allocation and host fallback so they never consume a local claim.
+        var remote = IsDetected(ProviderId.Codex)
+            ? _remoteCodex.Scan(DateTimeOffset.UtcNow, cancellationToken)
+            : Array.Empty<AgentActivityItem>();
+        var remoteClaude = _remoteClaude.Scan(DateTimeOffset.UtcNow,
+            desktopApps.ContainsKey(ProviderId.Claude) && IsDetected(ProviderId.Claude)
+            && WidgetSettingsService.ShowClaudeRemoteSessions, cancellationToken, desktopSessions.Values);
+        var result = ApplyActiveHostFallback(GroupSessions(parsed)).Concat(remote).Concat(remoteClaude)
             .Where(item => item.IsLive || DateTimeOffset.Now - item.UpdatedAt < RecentWindow)
             .OrderByDescending(item => item.IsLive)
             .ThenByDescending(item => item.UpdatedAt)
@@ -189,6 +208,15 @@ internal sealed class AgentActivityScanner
             return false;
         return !recencyGated.Contains(provider) || now - modified <= RecentWindow;
     }
+
+    // A response ending does not close an interactive session. Use the same
+    // busy, waiting and idle rules for local transcripts and remote activity.
+    internal static AgentActivityStatus SessionStatus(bool live, bool waiting,
+        DateTimeOffset? lastActivity, DateTimeOffset now)
+        => !live ? AgentActivityStatus.Completed
+            : waiting ? AgentActivityStatus.Waiting
+            : lastActivity is { } last && now - last < BusyWindow
+                ? AgentActivityStatus.Working : AgentActivityStatus.Idle;
 
     private void AddRememberedCandidates(
         List<(ProviderId Provider, string Path, DateTimeOffset Modified)> files,
@@ -252,6 +280,9 @@ internal sealed class AgentActivityScanner
         _lastScanLogSummary = null;
         _lastScanLogAt = DateTimeOffset.MinValue;
         _threadNames = new CodexThreadNameResolver();
+        _remoteCodex = new CodexRemoteActivityReader();
+        _remoteClaude = new ClaudeRemoteActivityReader();
+        _claudeDesktop = new ClaudeDesktopSessions();
     }
 
     internal static IReadOnlyList<(ProviderId Provider, string Path, DateTimeOffset Modified)> SelectCandidates(
@@ -1883,26 +1914,20 @@ internal sealed class AgentActivityScanner
             var info = parse.Info;
             var session = parse.Session;
             var claude = parse.Claude;
-            bool freshAgentEvent = info.LastActivity is { } activity && DateTimeOffset.Now - activity < BusyWindow;
-            // One desktop provider process can host several concurrent threads. The process claim marks
-            // the session live; transcript timestamps then distinguish working from quiet/idle.
-            bool live = claimLive;
-            bool busy = live && freshAgentEvent;
-            // Process liveness is authoritative: a quiet live process is idle, not completed. This is the
-            // same busy/idle/done model used by agent-notch and avoids treating Claude's interactive shell
-            // as finished merely because its last assistant turn ended.
-            var status = !live
-                ? AgentActivityStatus.Completed
-                : info.State == TranscriptState.Waiting
-                    ? AgentActivityStatus.Waiting
-                    : freshAgentEvent ? AgentActivityStatus.Working : AgentActivityStatus.Idle;
+            // Desktop sync can touch a months-old transcript while Claude.exe is in the tray.
+            // Do not turn such a file into a permanently pending live task.
+            if (provider == ProviderId.Claude && info.LastActivity is { } last &&
+                DateTimeOffset.Now - last > RecentWindow && modified - last > RecentWindow)
+                return false;
+            var status = SessionStatus(claimLive, info.State == TranscriptState.Waiting,
+                info.LastActivity, DateTimeOffset.Now);
             string? threadId = session.ThreadId ?? info.ThreadId;
             if (provider == ProviderId.Claude && string.IsNullOrWhiteSpace(threadId))
                 threadId = claude?.ThreadId;
 
             var title = provider == ProviderId.Codex
                 ? _threadNames.GetName(threadId) ?? SummarizeTitle(info.Prompt) ?? provider.ToString()
-                : SummarizeTitle(info.Prompt) ?? claude?.ProjectTitle ?? provider.ToString();
+                : info.SessionTitle ?? SummarizeTitle(info.Prompt) ?? claude?.ProjectTitle ?? provider.ToString();
             // A reasoning summary is useful while the agent is working, but becomes stale and misleading
             // once a final response has landed. Completion is deliberately a stable, unambiguous state.
             var step = status == AgentActivityStatus.Completed
@@ -1913,7 +1938,7 @@ internal sealed class AgentActivityScanner
                 : info.State == TranscriptState.Action && !string.IsNullOrWhiteSpace(info.Step)
                     ? info.Step
                 : !string.IsNullOrWhiteSpace(info.Summary) ? info.Summary
-                    : string.IsNullOrWhiteSpace(info.Step) ? (busy ? "Working" : "Thinking") : info.Step;
+                    : string.IsNullOrWhiteSpace(info.Step) ? "Working" : info.Step;
             item = new AgentActivityItem(
                 path, provider, title, step, status,
                 info.StartedAt ?? modified, info.LastActivity ?? modified,
@@ -3060,6 +3085,7 @@ internal sealed class AgentActivityScanner
 
     private static TailInfo ParseTail(ProviderId provider, string text)
     {
+        string? sessionTitle = null;
         string step = "", summary = "", model = "", threadId = "", parentId = "", prompt = "", host = "";
         DateTimeOffset? started = null, activity = null;
         var state = TranscriptState.Unknown;
@@ -3079,6 +3105,13 @@ internal sealed class AgentActivityScanner
                     if (activity is null && IsConversationEvent(root, provider)) activity = parsedTime;
                 }
 
+                if (provider == ProviderId.Claude && sessionTitle == null &&
+                    root.TryGetProperty("type", out var kind) && kind.ValueKind == JsonValueKind.String &&
+                    kind.GetString() is "custom-title" or "ai-title")
+                {
+                    var title = FirstString(root, "customTitle", "aiTitle");
+                    if (!string.IsNullOrWhiteSpace(title)) sessionTitle = title.Trim();
+                }
                 if (provider == ProviderId.Claude)
                     ParseClaudeEvent(root, ref step, ref summary, ref model, ref threadId,
                         ref parentId, ref prompt, ref host, ref state);
@@ -3144,11 +3177,11 @@ internal sealed class AgentActivityScanner
             catch (JsonException) { }
 
             if (activity is not null && (step.Length > 0 || summary.Length > 0)
-                && prompt.Length > 0 && (provider == ProviderId.Claude || threadId.Length > 0))
+                && prompt.Length > 0 && (provider == ProviderId.Claude ? sessionTitle != null : threadId.Length > 0))
                 break;
         }
 
-        return new TailInfo(step, summary, model, threadId, parentId, prompt, host, started, activity, state);
+        return new TailInfo(step, summary, model, threadId, parentId, prompt, host, started, activity, state, sessionTitle);
     }
 
     internal static TailInfo ParseTranscriptForTesting(ProviderId provider, string text)
@@ -3208,6 +3241,8 @@ internal sealed class AgentActivityScanner
         if (!message.TryGetProperty("content", out var assistantContent))
             return;
 
+        // Walk newest-first. An older question cannot override a newer answer or tool result.
+        if (state != TranscriptState.Unknown) return;
         if (FindClaudeToolAction(assistantContent) is { } action)
         {
             if (step.Length == 0)
@@ -3216,8 +3251,9 @@ internal sealed class AgentActivityScanner
             return;
         }
 
-        if (summary.Length == 0)
-            summary = ExtractContentText(assistantContent);
+        summary = ExtractContentText(assistantContent);
+        state = summary.Length > 0 ? TranscriptState.Finished : TranscriptState.Action;
+        if (summary.Length == 0) step = "Thinking";
     }
 
     private static string ExtractPayloadText(JsonElement payload)
@@ -3874,7 +3910,7 @@ internal sealed class AgentActivityScanner
 
     internal sealed record TailInfo(string Step, string Summary, string Model, string ThreadId,
         string ParentThreadId, string Prompt, string Host, DateTimeOffset? StartedAt,
-        DateTimeOffset? LastActivity, TranscriptState State);
+        DateTimeOffset? LastActivity, TranscriptState State, string? SessionTitle = null);
     private sealed record ClaudeToolAction(string Step, bool Waiting);
     private sealed record ClaudeSessionContext(string? ThreadId, string? ParentThreadId, string? ProjectTitle);
     private readonly record struct SessionMetadata(string? ThreadId, string? ParentThreadId, string? Host);

@@ -309,7 +309,7 @@
         </Border>
 
             <TextBlock x:Name="ShareBrandFooter"
-                       Text="TaskbarQuota"
+                       Text="TaskbarQuota Custom"
                        Visibility="Collapsed"
                        HorizontalAlignment="Right"
                        Margin="0,4,4,0"
